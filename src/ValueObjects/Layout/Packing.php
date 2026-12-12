@@ -21,7 +21,6 @@ use EugeneErg\Graphs\ValueObjects\Point2D;
  */
 final readonly class Packing
 {
-    
     /**
      * @param array<string, Point2D> $centers арена => середина, вокруг которой
      *                                        геометрия раскладывала её точки

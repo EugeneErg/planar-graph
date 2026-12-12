@@ -55,7 +55,7 @@ final readonly class Together implements ActionInterface
 
     public function describe(): string
     {
-        return 'одновременно: ' . implode('; ', array_map(
+        return 'одновременно: '.implode('; ', array_map(
             static fn (ActionInterface $action): string => $action->describe(),
             $this->actions,
         ));

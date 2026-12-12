@@ -22,7 +22,7 @@ final readonly class Show implements ActionInterface
 
     public function describe(): string
     {
-        return 'показать' . ($this->what === '' ? '' : ' ' . $this->what);
+        return 'показать'.($this->what === '' ? '' : ' '.$this->what);
     }
 
     public function isQuestion(): bool

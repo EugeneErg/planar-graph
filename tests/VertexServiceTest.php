@@ -215,6 +215,6 @@ final class VertexServiceTest extends AbstractTestCase
 
     private static function edgeKey(int $vertexA, int $vertexB): string
     {
-        return min($vertexA, $vertexB) . '-' . max($vertexA, $vertexB);
+        return min($vertexA, $vertexB).'-'.max($vertexA, $vertexB);
     }
 }

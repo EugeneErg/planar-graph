@@ -486,7 +486,7 @@ final readonly class ScriptService
                     $step->action instanceof Block => 'block',
                     $step->action instanceof Aside => 'aside',
                     $step->action->isQuestion() => 'show',
-                    default => 'ответ ' . ($step->kind?->value ?? ''),
+                    default => 'ответ '.($step->kind?->value ?? ''),
                 };
                 $piles[$pile]['actions'][] = $step->action;
                 $piles[$pile]['marks'] = array_merge($piles[$pile]['marks'] ?? [], $step->marks);

@@ -19,7 +19,7 @@ final readonly class Build implements ActionInterface
 
     public function describe(): string
     {
-        return 'уложить кусок ' . $this->piece;
+        return 'уложить кусок '.$this->piece;
     }
 
     public function isQuestion(): bool

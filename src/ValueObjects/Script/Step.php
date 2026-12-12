@@ -56,7 +56,7 @@ final readonly class Step
      */
     public function describe(): string
     {
-        return ($this->marks === [] ? '' : 'обвести ' . implode(',', $this->marks) . ' → ')
-            . $this->action->describe();
+        return ($this->marks === [] ? '' : 'обвести '.implode(',', $this->marks).' → ')
+            .$this->action->describe();
     }
 }

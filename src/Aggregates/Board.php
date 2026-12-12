@@ -258,7 +258,7 @@ final class Board
                 $key = $found !== null
                     ? $found[1]
                     : $this->twinEdge(
-                        $this->findEdge([$first, $second], $name) ?? throw new LogicException('Нет ребра ' . $name),
+                        $this->findEdge([$first, $second], $name) ?? throw new LogicException('Нет ребра '.$name),
                         $current,
                         $next,
                     );

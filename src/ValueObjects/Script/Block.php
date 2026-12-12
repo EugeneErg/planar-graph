@@ -46,7 +46,7 @@ final readonly class Block implements ActionInterface
 
     public function describe(): string
     {
-        return ($this->walk ? 'запереть обход ' : 'запереть ') . implode(',', $this->vertexes);
+        return ($this->walk ? 'запереть обход ' : 'запереть ').implode(',', $this->vertexes);
     }
 
     public function isQuestion(): bool

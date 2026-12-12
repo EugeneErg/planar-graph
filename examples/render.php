@@ -23,10 +23,10 @@ use EugeneErg\Graphs\Services\TreeService;
 use EugeneErg\Graphs\Services\VertexService;
 use EugeneErg\Graphs\ValueObjects\ZeroSlice;
 
-require __DIR__ . '/../vendor/autoload.php';
+require __DIR__.'/../vendor/autoload.php';
 
 $name = $argv[1] ?? 'Big1';
-$file = __DIR__ . '/../tests/Cases/Graphs/' . $name . '.php';
+$file = __DIR__.'/../tests/Cases/Graphs/'.$name.'.php';
 
 if (! is_file($file)) {
     fwrite(STDERR, sprintf("Нет такого графа: %s\n", $name));

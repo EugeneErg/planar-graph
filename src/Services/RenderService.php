@@ -572,8 +572,8 @@ final class RenderService
 
                 foreach ([$measure->arena, $measure->other] as $arena) {
                     foreach ($this->board->getEdges()[$arena] ?? [] as [$key, $keyA, $keyB]) {
-                        $lines[$keyA . '|' . $keyB] = $key;
-                        $lines[$keyB . '|' . $keyA] = $key;
+                        $lines[$keyA.'|'.$keyB] = $key;
+                        $lines[$keyB.'|'.$keyA] = $key;
                     }
                 }
 
@@ -585,7 +585,7 @@ final class RenderService
                     $this->painted[$keys[$path[$wave]]] = 1;
 
                     if ($wave > 0 && isset($keys[$path[$wave - 1]])) {
-                        $line = $lines[$keys[$path[$wave - 1]] . '|' . $keys[$path[$wave]]] ?? null;
+                        $line = $lines[$keys[$path[$wave - 1]].'|'.$keys[$path[$wave]]] ?? null;
 
                         if ($line !== null) {
                             $flows[$line] = [$keys[$path[$wave - 1]], 1];

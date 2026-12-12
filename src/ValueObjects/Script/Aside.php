@@ -26,7 +26,7 @@ final readonly class Aside implements ActionInterface
 
     public function describe(): string
     {
-        return 'вынести наружу ' . implode(',', $this->vertexes);
+        return 'вынести наружу '.implode(',', $this->vertexes);
     }
 
     public function isQuestion(): bool

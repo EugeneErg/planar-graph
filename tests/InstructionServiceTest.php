@@ -35,7 +35,7 @@ final class InstructionServiceTest extends AbstractTestCase
      */
     public function testInstructionReadsLikeTheAlgorithm(): void
     {
-        $connections = require __DIR__ . '/Cases/Graphs/ManyParts.php';
+        $connections = require __DIR__.'/Cases/Graphs/ManyParts.php';
 
         self::assertSame(<<<'TEXT'
             граф  вершины: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21
@@ -186,7 +186,7 @@ final class InstructionServiceTest extends AbstractTestCase
                 self::assertSame(
                     [],
                     array_values(array_diff($action->twinVertexes, $pieces[$host])),
-                    'Раздваивают то, чего у куска нет: ' . $action->describe(),
+                    'Раздваивают то, чего у куска нет: '.$action->describe(),
                 );
                 $pieces[$host] = $this->sorted(array_diff($pieces[$host], $action->vertexes));
                 $pieces[$action->arena] = $this->sorted($whole);
@@ -210,7 +210,7 @@ final class InstructionServiceTest extends AbstractTestCase
         }
 
         foreach ($found as $branch) {
-            self::assertContains($branch, $pieces, 'Ветвь алгоритма потерялась: ' . implode(' ', $branch));
+            self::assertContains($branch, $pieces, 'Ветвь алгоритма потерялась: '.implode(' ', $branch));
         }
     }
 
@@ -242,7 +242,7 @@ final class InstructionServiceTest extends AbstractTestCase
             self::assertSame(
                 $locked ?? [],
                 $step->action->twinVertexes,
-                'Раздвоилось не то, что заперли: ' . $step->action->describe(),
+                'Раздвоилось не то, что заперли: '.$step->action->describe(),
             );
             $locked = null;
         }
@@ -286,22 +286,22 @@ final class InstructionServiceTest extends AbstractTestCase
             sort($vertexes);
             $walk = array_values(array_unique($action->walk));
             sort($walk);
-            self::assertSame($walk, $vertexes, 'Вершины разреза не совпадают с обходом: ' . $action->describe());
+            self::assertSame($walk, $vertexes, 'Вершины разреза не совпадают с обходом: '.$action->describe());
 
             $edges = array_map(
-                static fn (array $edge): string => $edge[0] . '-' . $edge[1],
+                static fn (array $edge): string => $edge[0].'-'.$edge[1],
                 array_merge($action->edges, $action->twinEdges),
             );
             sort($edges);
             $expected = $this->walkEdges($action->walk);
             sort($expected);
-            self::assertSame($expected, $edges, 'Рёбра разреза не совпадают с обходом: ' . $action->describe());
+            self::assertSame($expected, $edges, 'Рёбра разреза не совпадают с обходом: '.$action->describe());
 
             $branch = substr($action->arena, 0, (int) strrpos($action->arena, '.'));
 
             foreach ($action->edges as $edge) {
-                $name = $edge[0] . '-' . $edge[1];
-                self::assertArrayNotHasKey($name, $removed[$branch] ?? [], 'Ребро вынули дважды: ' . $name);
+                $name = $edge[0].'-'.$edge[1];
+                self::assertArrayNotHasKey($name, $removed[$branch] ?? [], 'Ребро вынули дважды: '.$name);
                 $removed[$branch][$name] = true;
             }
         }
@@ -310,7 +310,7 @@ final class InstructionServiceTest extends AbstractTestCase
             self::assertSame(
                 [],
                 array_keys(array_intersect_key($edges, $contours[$branch] ?? [])),
-                'Ребро вынули, а оно осталось в контуре ветви ' . $branch,
+                'Ребро вынули, а оно осталось в контуре ветви '.$branch,
             );
         }
     }
@@ -353,7 +353,7 @@ final class InstructionServiceTest extends AbstractTestCase
     public static function getGraphs(): array
     {
         return [
-            'много кусков' => [require __DIR__ . '/Cases/Graphs/ManyParts.php'],
+            'много кусков' => [require __DIR__.'/Cases/Graphs/ManyParts.php'],
             'дерево с циклом' => [self::getSmallTree()],
             'большой с перешейками' => [self::getBig2()],
             'семь на семь' => [self::getSevenBySeven()],
@@ -419,7 +419,7 @@ final class InstructionServiceTest extends AbstractTestCase
             $next = $walk[($number + 1) % $count];
 
             if ($count > 2 || $number === 0) {
-                $result[] = min($vertex, $next) . '-' . max($vertex, $next);
+                $result[] = min($vertex, $next).'-'.max($vertex, $next);
             }
         }
 

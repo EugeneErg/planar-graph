@@ -24,6 +24,6 @@ final readonly class Open implements ActionInterface
 
     public function describe(): string
     {
-        return 'раскрыть в круг ' . implode('-', $this->walk);
+        return 'раскрыть в круг '.implode('-', $this->walk);
     }
 }

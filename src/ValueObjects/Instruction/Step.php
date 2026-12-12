@@ -27,7 +27,7 @@ final readonly class Step
      */
     public function describe(string $indent = ''): array
     {
-        $result = [$indent . $this->action->describe()];
+        $result = [$indent.$this->action->describe()];
         $single = count($this->children) === 1 && $this->children[0]->title === '';
 
         foreach ($this->children as $number => $lane) {
@@ -35,16 +35,16 @@ final readonly class Step
 
             if ($single) {
                 foreach ($lane->steps as $step) {
-                    array_push($result, ...$step->describe($indent . '  '));
+                    array_push($result, ...$step->describe($indent.'  '));
                 }
 
                 continue;
             }
 
-            $result[] = $indent . ($last ? '└ ' : '├ ') . $lane->title;
+            $result[] = $indent.($last ? '└ ' : '├ ').$lane->title;
 
             foreach ($lane->steps as $step) {
-                array_push($result, ...$step->describe($indent . ($last ? '    ' : '│   ')));
+                array_push($result, ...$step->describe($indent.($last ? '    ' : '│   ')));
             }
         }
 

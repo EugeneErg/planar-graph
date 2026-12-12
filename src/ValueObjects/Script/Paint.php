@@ -23,7 +23,7 @@ final readonly class Paint implements ActionInterface
 
     public function describe(): string
     {
-        return 'закрасить ' . implode(',', array_keys($this->flows));
+        return 'закрасить '.implode(',', array_keys($this->flows));
     }
 
     public function isQuestion(): bool

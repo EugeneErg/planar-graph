@@ -21,7 +21,7 @@ final readonly class Lock implements ActionInterface
     public function describe(): string
     {
         return $this->walk
-            ? 'запереть обход ' . implode('-', $this->vertexes)
-            : 'запереть ' . Format::vertexes($this->vertexes);
+            ? 'запереть обход '.implode('-', $this->vertexes)
+            : 'запереть '.Format::vertexes($this->vertexes);
     }
 }

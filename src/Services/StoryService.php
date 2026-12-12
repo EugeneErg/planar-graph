@@ -221,8 +221,6 @@ final readonly class StoryService
             if (! $step->action->isQuestion()) {
                 $locked = [];
             }
-
-
         }
 
         return $result;

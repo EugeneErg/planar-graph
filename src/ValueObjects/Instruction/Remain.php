@@ -21,6 +21,6 @@ final readonly class Remain implements ActionInterface
 
     public function describe(): string
     {
-        return 'остаток ' . Format::vertexes($this->vertexes) . ' — арена ' . $this->arena;
+        return 'остаток '.Format::vertexes($this->vertexes).' — арена '.$this->arena;
     }
 }
