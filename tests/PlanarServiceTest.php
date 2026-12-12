@@ -116,7 +116,7 @@ final class PlanarServiceTest extends AbstractTestCase
     #[DataProvider('getGraphs')]
     public function testSvgIsValidXml(array $connections): void
     {
-        $svg = $this->getPlanarService()->connectionsToSvg($connections, new SliceAggregate(new ZeroSlice()));
+        $svg = self::factory()->animation()->connectionsToSvg($connections, new SliceAggregate(new ZeroSlice()));
         $document = new DOMDocument();
 
         self::assertTrue($document->loadXML($svg));
@@ -127,7 +127,7 @@ final class PlanarServiceTest extends AbstractTestCase
     {
         $before = glob(getcwd().'/*.svg');
 
-        $this->getPlanarService()->connectionsToSvg(self::getBig1(), new SliceAggregate(new ZeroSlice()));
+        self::factory()->animation()->connectionsToSvg(self::getBig1(), new SliceAggregate(new ZeroSlice()));
 
         self::assertSame($before, glob(getcwd().'/*.svg'));
     }
@@ -190,7 +190,7 @@ final class PlanarServiceTest extends AbstractTestCase
     {
         $this->expectException(NotPlanarGraphException::class);
 
-        $this->getPlanarService()->connectionsToSvg(self::getK5(), new SliceAggregate(new ZeroSlice()));
+        self::factory()->animation()->connectionsToSvg(self::getK5(), new SliceAggregate(new ZeroSlice()));
     }
 
     /**

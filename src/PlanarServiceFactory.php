@@ -16,6 +16,7 @@ use EugeneErg\Graphs\Services\GraphService;
 use EugeneErg\Graphs\Services\IntersectionService;
 use EugeneErg\Graphs\Services\MotionService;
 use EugeneErg\Graphs\Services\PlaceService;
+use EugeneErg\Graphs\Services\PlanarAnimationService;
 use EugeneErg\Graphs\Services\PlanarService;
 use EugeneErg\Graphs\Services\RelaxationInterface;
 use EugeneErg\Graphs\Services\ScriptService;
@@ -52,10 +53,18 @@ final class PlanarServiceFactory
             new ArcService(),
             $this->coordinate(),
             $relaxation ?? $this->relaxation(),
-            $this->svg(),
-            $this->story(),
             $this->geometry(),
         );
+    }
+
+    /**
+     * Анимированная картинка: то же построение плюс рассказ и SVG.
+     *
+     * @param RelaxationInterface|null $relaxation см. `create()`
+     */
+    public function animation(?RelaxationInterface $relaxation = null): PlanarAnimationService
+    {
+        return new PlanarAnimationService($this->create($relaxation), $this->story(), $this->svg());
     }
 
     public function canvas(): CanvasService
