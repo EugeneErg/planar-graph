@@ -7,13 +7,13 @@ namespace EugeneErg\Graphs\Services;
 use EugeneErg\Graphs\Aggregates\Canvas;
 use EugeneErg\Graphs\Aggregates\SliceAggregate;
 use EugeneErg\Graphs\Aggregates\Trace;
+use EugeneErg\Graphs\Exceptions\NotPlanarGraphException;
 use EugeneErg\Graphs\ValueObjects\DirectionGraph;
 use EugeneErg\Graphs\ValueObjects\Edge;
 use EugeneErg\Graphs\ValueObjects\Intersection;
 use EugeneErg\Graphs\ValueObjects\StageKind;
 use EugeneErg\Graphs\ValueObjects\TreeEdge;
 use Exception;
-use LogicException;
 
 readonly class EdgeService
 {
@@ -65,7 +65,7 @@ readonly class EdgeService
                     $path = $this->findShortEdge($branch, $vertexA, $vertexB, $first || $finish);
 
                     if ($path === null) {
-                        throw new LogicException('Graph is not planar');
+                        throw new NotPlanarGraphException();
                     }
 
                     foreach ($path as $pos => $vertex) {
@@ -108,7 +108,7 @@ readonly class EdgeService
                         $outerEdge = $path;
                         $hasOuter = true;
                     } else {
-                        throw new LogicException('Is not planar graph');
+                        throw new NotPlanarGraphException();
                     }
 
                     foreach ($path as $vertex) {
@@ -128,7 +128,7 @@ readonly class EdgeService
         } while (! $finish);
 
         if ($outerEdge === []) {
-            throw new LogicException('Is not planar graph');
+            throw new NotPlanarGraphException();
         }
 
         return new TreeEdge(new Edge($outerEdge), $resultChildren);
@@ -208,7 +208,7 @@ readonly class EdgeService
                             || ($currentValue && $value === 2)
                         )
                     ) {
-                        $this->canvasService->setPixels($canvas, [$vertexA], 1);
+                        $this->canvasService->setPixels($canvas, [$nextVertex], 1);
                         $steps[$step + 1][$nextVertex] = $currentVertex;
 
                         if ($currentValue) {
