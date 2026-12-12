@@ -12,6 +12,7 @@ use EugeneErg\Graphs\ValueObjects\GravityVertexes;
 use EugeneErg\Graphs\ValueObjects\Point2D;
 use EugeneErg\Graphs\ValueObjects\Topology;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 
 final class CoordinateServiceTest extends AbstractTestCase
 {
@@ -188,7 +189,11 @@ final class CoordinateServiceTest extends AbstractTestCase
 
     /**
      * Расслабление не должно занимать заметное время на графах такого размера.
+     *
+     * Замер по часам: на медленной машине, в CI или под покрытием тест
+     * падает без причины в коде, поэтому он в отдельной группе.
      */
+    #[Group('perf')]
     public function testRelaxOfBigGraphIsFast(): void
     {
         $service = new CoordinateService(new GeometryService(), 200);
