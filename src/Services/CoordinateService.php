@@ -1,6 +1,6 @@
 <?php
 
-declare(strict_types = 1);
+declare(strict_types=1);
 
 namespace EugeneErg\Graphs\Services;
 
@@ -72,7 +72,7 @@ final readonly class CoordinateService
             $added = [];
 
             foreach ($indexes as $vertex => $index) {
-                if (!isset($result[$vertex])) {
+                if (! isset($result[$vertex])) {
                     $result[$vertex] = $this->bezierPoint($begin, $gravityCenter, $end, $index);
                     $added[] = $vertex;
                 }

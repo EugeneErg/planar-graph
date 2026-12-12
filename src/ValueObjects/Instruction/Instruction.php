@@ -28,6 +28,6 @@ final readonly class Instruction
             $result[] = '';
         }
 
-        return rtrim(implode("\n", $result)) . "\n";
+        return rtrim(implode("\n", $result))."\n";
     }
 }

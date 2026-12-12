@@ -123,11 +123,11 @@ final class PlanarServiceTest extends AbstractTestCase
 
     public function testSvgWritesNothingToDisk(): void
     {
-        $before = glob(getcwd() . '/*.svg');
+        $before = glob(getcwd().'/*.svg');
 
         $this->getPlanarService()->connectionsToSvg(self::getBig1(), new SliceAggregate(new ZeroSlice()));
 
-        self::assertSame($before, glob(getcwd() . '/*.svg'));
+        self::assertSame($before, glob(getcwd().'/*.svg'));
     }
 
     public function testDisconnectedComponentsDoNotOverlap(): void

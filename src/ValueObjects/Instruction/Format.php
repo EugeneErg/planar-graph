@@ -22,6 +22,6 @@ final class Format
      */
     public static function edges(array $edges): string
     {
-        return implode(' ', array_map(static fn (array $edge): string => $edge[0] . '-' . $edge[1], $edges));
+        return implode(' ', array_map(static fn (array $edge): string => $edge[0].'-'.$edge[1], $edges));
     }
 }

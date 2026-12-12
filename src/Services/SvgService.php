@@ -120,7 +120,7 @@ final readonly class SvgService
             $body .= $this->renderVertex($key, $scenes, $keyTimes, $duration, $repeat, $hiddenVertexes[$key] ?? []);
         }
 
-        return $this->renderDocument($this->getViewBox($scenes), $this->renderCamera($scenes, $keyTimes, $duration, $repeat) . $body);
+        return $this->renderDocument($this->getViewBox($scenes), $this->renderCamera($scenes, $keyTimes, $duration, $repeat).$body);
     }
 
     /**
@@ -319,8 +319,8 @@ final readonly class SvgService
             // одни шары мало: в клубке они разбросаны по всей окружности,
             // и какое поле собрались резать, по ним не прочесть.
             $classes[] = $this->getEdgeClass($scene->groups[$key] ?? null)
-                . (isset($scene->ties[$key]) ? ' tie' : '')
-                . (isset($scene->highlight[$key]) ? ' mark' : '');
+                .(isset($scene->ties[$key]) ? ' tie' : '')
+                .(isset($scene->highlight[$key]) ? ' mark' : '');
         }
 
         $first = $this->getFirstDefined($points);
@@ -443,11 +443,11 @@ final readonly class SvgService
         // пишутся одной цифрой, а не длиной ребра в пикселях.
         return sprintf(
             '<line class="edge g%d flow" x1="%s" y1="%s" x2="%s" y2="%s" opacity="0"'
-            . ' pathLength="1" stroke-dasharray="1" stroke-dashoffset="1">'
-            . '<set attributeName="opacity" to="1" begin="%ss" fill="freeze"/>'
-            . '<animate attributeName="stroke-dashoffset" begin="%ss" dur="%ss" values="1;0" fill="freeze"/>'
-            . '<set attributeName="opacity" to="0" begin="%ss" fill="freeze"/>'
-            . '</line>',
+            .' pathLength="1" stroke-dasharray="1" stroke-dashoffset="1">'
+            .'<set attributeName="opacity" to="1" begin="%ss" fill="freeze"/>'
+            .'<animate attributeName="stroke-dashoffset" begin="%ss" dur="%ss" values="1;0" fill="freeze"/>'
+            .'<set attributeName="opacity" to="0" begin="%ss" fill="freeze"/>'
+            .'</line>',
             $group % count(self::PALETTE),
             self::coord($head->x),
             self::coord($head->y),
@@ -497,18 +497,18 @@ final readonly class SvgService
 
         [$shown, $points] = $this->applyCovered($this->fadeWhileMoving($shown), $points, $hidden);
         $positions = array_map(
-            static fn (?Point2D $item): string => self::coord(($item ?? $first)->x) . ',' . self::coord(($item ?? $first)->y),
+            static fn (?Point2D $item): string => self::coord(($item ?? $first)->x).','.self::coord(($item ?? $first)->y),
             $points,
         );
         $radius = self::number($this->vertexRadius);
 
         return sprintf(
             '<g class="vertex" transform="translate(%s)" opacity="%s">%s%s'
-                . '<circle class="base" r="%s"/>'
-                . '<circle class="group" r="%s" fill="%s" fill-opacity="%s">%s%s</circle>'
-                . '<circle class="ring" r="%s" opacity="%s">%s</circle>'
-                . '<circle class="lock" r="%s" opacity="%s">%s</circle>'
-                . '<text dominant-baseline="central" text-anchor="middle">%d</text></g>',
+                .'<circle class="base" r="%s"/>'
+                .'<circle class="group" r="%s" fill="%s" fill-opacity="%s">%s%s</circle>'
+                .'<circle class="ring" r="%s" opacity="%s">%s</circle>'
+                .'<circle class="lock" r="%s" opacity="%s">%s</circle>'
+                .'<text dominant-baseline="central" text-anchor="middle">%d</text></g>',
             $positions[0],
             $shown[0],
             $this->renderAnimate('transform', $positions, $keyTimes, $duration, $repeat, 'animateTransform'),
@@ -732,7 +732,7 @@ final readonly class SvgService
             return 'edge';
         }
 
-        return $group < 0 ? 'edge half' : 'edge g' . ($group % count(self::PALETTE));
+        return $group < 0 ? 'edge half' : 'edge g'.($group % count(self::PALETTE));
     }
 
     /**
@@ -768,7 +768,6 @@ final readonly class SvgService
 
         return $result;
     }
-
 
     /**
      * Оставляет только те моменты, в которых значение менялось.
@@ -849,7 +848,6 @@ final readonly class SvgService
         );
     }
 
-
     /**
      * @param Scene[] $scenes
      *
@@ -902,32 +900,32 @@ final readonly class SvgService
 
         return sprintf(
             '<?xml version="1.0" encoding="UTF-8"?>'
-            . '<svg xmlns="http://www.w3.org/2000/svg" viewBox="%s %s %s %s" width="%s" height="%s">'
-            . '<style>'
-            . ':root{color-scheme:light dark}'
-            . 'svg{--paper:#fdfdfc;--line:#3d3929;--edge:#8a8781;--half:#bf8a3d;background:var(--paper)}'
-            . '.edge{fill:none;stroke:var(--edge);stroke-width:2.4;stroke-linecap:round}'
+            .'<svg xmlns="http://www.w3.org/2000/svg" viewBox="%s %s %s %s" width="%s" height="%s">'
+            .'<style>'
+            .':root{color-scheme:light dark}'
+            .'svg{--paper:#fdfdfc;--line:#3d3929;--edge:#8a8781;--half:#bf8a3d;background:var(--paper)}'
+            .'.edge{fill:none;stroke:var(--edge);stroke-width:2.4;stroke-linecap:round}'
             // Надрезанное ребро: одно поле его уже забрало, второе ещё нет.
-            . '.edge.half{stroke:var(--half);stroke-width:2.4}'
+            .'.edge.half{stroke:var(--half);stroke-width:2.4}'
             // Краска, ползущая по ребру: той же толщины, что и само ребро, —
             // она и есть ребро, закрашенное до сюда.
-            . '.edge.flow{stroke-width:2.4;stroke-linecap:round}'
+            .'.edge.flow{stroke-width:2.4;stroke-linecap:round}'
             // Связка: её в графе нет, её добавила склейка — поэтому пунктир.
-            . '.edge.tie{stroke-dasharray:7 6;stroke-width:2.2;opacity:0.75}'
+            .'.edge.tie{stroke-dasharray:7 6;stroke-width:2.2;opacity:0.75}'
             // Выделенное поле: тем же цветом, что и кольцо на его шарах, —
             // обвод один, просто он идёт по всему полю, а не по точкам.
-            . '.edge.mark{stroke:#c96442;stroke-width:3.6;opacity:1}'
-            . $this->renderEdgeColors()
-            . '.vertex .base{fill:var(--paper);stroke:var(--line);stroke-width:1.8}'
-            . '.vertex .group{stroke:none}'
-            . '.vertex .ring{fill:none;stroke:#c96442;stroke-width:2.4}'
+            .'.edge.mark{stroke:#c96442;stroke-width:3.6;opacity:1}'
+            .$this->renderEdgeColors()
+            .'.vertex .base{fill:var(--paper);stroke:var(--line);stroke-width:1.8}'
+            .'.vertex .group{stroke:none}'
+            .'.vertex .ring{fill:none;stroke:#c96442;stroke-width:2.4}'
             // Запертый шар: краска через него не пройдёт.
-            . '.vertex .lock{fill:none;stroke:var(--line);stroke-width:3.4}'
-            . '.vertex text{fill:var(--line);font:600 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace}'
-            . '@media (prefers-color-scheme:dark){'
-            . 'svg{--paper:#1f1e1d;--line:#e8e6dc;--edge:#6b6862;--half:#d6a354}'
-            . '}'
-            . '</style>%s</svg>',
+            .'.vertex .lock{fill:none;stroke:var(--line);stroke-width:3.4}'
+            .'.vertex text{fill:var(--line);font:600 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace}'
+            .'@media (prefers-color-scheme:dark){'
+            .'svg{--paper:#1f1e1d;--line:#e8e6dc;--edge:#6b6862;--half:#d6a354}'
+            .'}'
+            .'</style>%s</svg>',
             self::coord($x),
             self::coord($y),
             self::coord($width),

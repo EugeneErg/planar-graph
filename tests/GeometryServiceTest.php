@@ -192,6 +192,7 @@ final class GeometryServiceTest extends TestCase
     {
         return array_map(static fn (array $point): Point2D => new Point2D((float) $point[0], (float) $point[1]), $points);
     }
+
     /**
      * Расстояние до отрезка, а не до прямой: за концом отрезка меряется
      * до самого конца.
@@ -213,5 +214,4 @@ final class GeometryServiceTest extends TestCase
         // Вырожденный отрезок — это точка.
         self::assertEqualsWithDelta(3.0, $service->distanceToSegment(new Point2D(3, 0), $from, $from), 1.0e-9);
     }
-
 }

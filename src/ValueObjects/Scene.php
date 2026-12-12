@@ -59,7 +59,7 @@ final readonly class Scene
      */
     public static function vertexKey(int $vertex, int $copy = 0): string
     {
-        return $vertex . ':' . $copy;
+        return $vertex.':'.$copy;
     }
 
     /**
@@ -76,7 +76,7 @@ final readonly class Scene
      */
     public static function edgeKey(int $vertexA, int $vertexB, int $copy = 0): string
     {
-        return self::edgeName($vertexA, $vertexB) . ':' . $copy;
+        return self::edgeName($vertexA, $vertexB).':'.$copy;
     }
 
     /**
@@ -84,6 +84,6 @@ final readonly class Scene
      */
     public static function edgeName(int $vertexA, int $vertexB): string
     {
-        return min($vertexA, $vertexB) . '-' . max($vertexA, $vertexB);
+        return min($vertexA, $vertexB).'-'.max($vertexA, $vertexB);
     }
 }

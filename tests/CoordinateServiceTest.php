@@ -221,7 +221,7 @@ final class CoordinateServiceTest extends AbstractTestCase
      */
     private function relax(string $name): array
     {
-        $connections = require __DIR__ . '/Cases/Graphs/' . $name . '.php';
+        $connections = require __DIR__.'/Cases/Graphs/'.$name.'.php';
         [$outerEdge, $faces] = $this->getFaces($connections);
         $service = $this->getCoordinateService();
         $arcs = $this->getArcService()->createArcs($faces, $outerEdge);

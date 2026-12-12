@@ -9,7 +9,9 @@ use function PHPUnit\Framework\isNan;
 class Angle implements \JsonSerializable
 {
     public const int BETWEEN_FLAG_IS_SECTION = 1;
+
     public const int BETWEEN_FLAG_INCLUDE_A = 2;
+
     public const int BETWEEN_FLAG_INCLUDE_B = 4;
 
     public function __construct(private readonly float $value = 0)
@@ -18,22 +20,22 @@ class Angle implements \JsonSerializable
 
     public static function pi(float $value = 1): self
     {
-        return new Angle(M_PI * $value);
+        return new self(M_PI * $value);
     }
 
     public static function degrees(float $value = 0): self
     {
-        return new Angle(deg2rad($value));
+        return new self(deg2rad($value));
     }
 
     public static function radian(float $value = 0): self
     {
-        return new Angle($value);
+        return new self($value);
     }
 
     public static function percent(float $value = 0): self
     {
-        return new Angle($value * M_PI / 50);
+        return new self($value * M_PI / 50);
     }
 
     public static function asin(float $num): self
@@ -45,53 +47,52 @@ class Angle implements \JsonSerializable
         return new self(asin($num));
     }
 
-    public static function max(Angle ...$angles): ?self
+    public static function max(self ...$angles): ?self
     {
         return array_reduce(
             $angles,
-            fn (?Angle $result, Angle $next): Angle =>
-                $result === null || $next->greaterThan($result) ? $next : $result,
+            fn (?Angle $result, Angle $next): Angle => $result === null || $next->greaterThan($result) ? $next : $result,
         );
     }
 
-    public function greaterThan(Angle $angle): bool
+    public function greaterThan(self $angle): bool
     {
         return $this->value > $angle->value;
     }
 
-    public function lessThanOrEqual(Angle $angle): bool
+    public function lessThanOrEqual(self $angle): bool
     {
         return $this->value <= $angle->value;
     }
 
-    public function greaterThanOrEqual(Angle $angle): bool
+    public function greaterThanOrEqual(self $angle): bool
     {
         return $this->value >= $angle->value;
     }
 
-    public function modulo(): Angle
+    public function modulo(): self
     {
         $result = fmod($this->value, M_PI * 2);
 
-        return new Angle($result + ($result < 0 ? (M_PI * 2) : 0));
+        return new self($result + ($result < 0 ? (M_PI * 2) : 0));
     }
 
-    public function absolute(): Angle
+    public function absolute(): self
     {
-        return new Angle(abs($this->value));
+        return new self(abs($this->value));
     }
 
-    public function minus(Angle $angle): Angle
+    public function minus(self $angle): self
     {
-        return new Angle($this->value - $angle->value);
+        return new self($this->value - $angle->value);
     }
 
-    public function plus(Angle $angle): Angle
+    public function plus(self $angle): self
     {
-        return new Angle($this->value + $angle->value);
+        return new self($this->value + $angle->value);
     }
 
-    public function between(Angle $angleA, Angle $angleB, int $flags = 0): bool
+    public function between(self $angleA, self $angleB, int $flags = 0): bool
     {
         $isSection = $this->hasFlag(self::BETWEEN_FLAG_IS_SECTION, $flags);
         $isIncludeA = $this->hasFlag(self::BETWEEN_FLAG_INCLUDE_A, $flags);
@@ -159,27 +160,27 @@ class Angle implements \JsonSerializable
     private function betweenFloat(float $angleA, float $angleB, int $flag): bool
     {
         return (
-                $this->value > $angleA
-                || ($this->hasFlag(self::BETWEEN_FLAG_INCLUDE_A, $flag) && $this->value === $angleA)
-            ) && (
-                $this->value < $angleB
-                || ($this->hasFlag(self::BETWEEN_FLAG_INCLUDE_B, $flag) && $this->value === $angleB)
-            );
+            $this->value > $angleA
+            || ($this->hasFlag(self::BETWEEN_FLAG_INCLUDE_A, $flag) && $this->value === $angleA)
+        ) && (
+            $this->value < $angleB
+            || ($this->hasFlag(self::BETWEEN_FLAG_INCLUDE_B, $flag) && $this->value === $angleB)
+        );
     }
 
-    public function isEqual(Angle $angle, float $delta = 0.00000001): bool
+    public function isEqual(self $angle, float $delta = 0.00000001): bool
     {
-        return $this->minus($angle)->absolute() < new Angle($delta);
+        return $this->minus($angle)->absolute() < new self($delta);
     }
 
-    public function divided(float $divider): Angle
+    public function divided(float $divider): self
     {
-        return new Angle($this->value / $divider);
+        return new self($this->value / $divider);
     }
 
-    public function times(float $multiplier): Angle
+    public function times(float $multiplier): self
     {
-        return new Angle($this->value * $multiplier);
+        return new self($this->value * $multiplier);
     }
 
     public function sin(): float

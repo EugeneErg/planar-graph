@@ -96,19 +96,19 @@ final class ScriptServiceTest extends AbstractTestCase
                 self::assertInstanceOf(Detach::class, $action);
 
                 if ($action->part === [] || $action->rest === []) {
-                    $bad[] = 'пустая часть: ' . $step->describe();
+                    $bad[] = 'пустая часть: '.$step->describe();
                 }
 
                 // Ветвь держится за остаток точкой сочленения — её и обводят.
                 // А несвязный кусок ни за что не держался: обводить нечего,
                 // и кольцо на нём было бы обманом.
                 if (! $action->table && array_intersect($action->part, $action->rest) === []) {
-                    $bad[] = 'ветвь ни за что не держалась: ' . $step->describe();
+                    $bad[] = 'ветвь ни за что не держалась: '.$step->describe();
                 }
 
                 // Одновременно — только чужие друг другу куски.
                 if (array_intersect($seen, $action->rest) !== []) {
-                    $bad[] = 'от одного куска отделяют дважды разом: ' . $step->describe();
+                    $bad[] = 'от одного куска отделяют дважды разом: '.$step->describe();
                 }
 
                 $seen = array_merge($seen, $action->rest);
@@ -213,7 +213,7 @@ final class ScriptServiceTest extends AbstractTestCase
                 $whole = self::sorted(array_merge($action->part, $action->rest));
                 $at = array_search($whole, $pieces, true);
 
-                self::assertNotFalse($at, 'Режут то, чего на столе нет: ' . $step->describe());
+                self::assertNotFalse($at, 'Режут то, чего на столе нет: '.$step->describe());
                 array_splice($pieces, (int) $at, 1, [
                     self::sorted($action->part),
                     self::sorted($action->rest),
@@ -314,13 +314,13 @@ final class ScriptServiceTest extends AbstractTestCase
             $name = Scene::edgeName($step->action->edge[0], $step->action->edge[1]);
 
             if ($step->action->edge[0] === $step->action->edge[1]) {
-                $bad[] = 'связывают шар сам с собой: ' . $step->describe();
+                $bad[] = 'связывают шар сам с собой: '.$step->describe();
             }
 
             foreach ([$join->first, $join->second] as $walk) {
                 foreach (Piece::ofWalk($walk)->edges as [$vertexA, $vertexB]) {
                     if (Scene::edgeName($vertexA, $vertexB) === $name) {
-                        $bad[] = 'связывают то, что и так связано: ' . $step->describe();
+                        $bad[] = 'связывают то, что и так связано: '.$step->describe();
                     }
                 }
             }
@@ -350,7 +350,7 @@ final class ScriptServiceTest extends AbstractTestCase
             $action = $step->action;
 
             if (count($action->paths) !== 2) {
-                $bad[] = 'связку тянут без отмера: ' . $step->describe();
+                $bad[] = 'связку тянут без отмера: '.$step->describe();
 
                 continue;
             }
@@ -359,7 +359,7 @@ final class ScriptServiceTest extends AbstractTestCase
 
             foreach ($action->paths as $path) {
                 if (($path[0] ?? null) !== $action->at) {
-                    $bad[] = 'отмеряют не от точки сочленения: ' . $step->describe();
+                    $bad[] = 'отмеряют не от точки сочленения: '.$step->describe();
                 }
 
                 $ends[] = $path[count($path) - 1] ?? null;
@@ -370,7 +370,7 @@ final class ScriptServiceTest extends AbstractTestCase
             sort($edge);
 
             if ($ends !== $edge) {
-                $bad[] = 'связка тянется не туда, куда дошли: ' . $step->describe();
+                $bad[] = 'связка тянется не туда, куда дошли: '.$step->describe();
             }
         }
 
@@ -401,7 +401,7 @@ final class ScriptServiceTest extends AbstractTestCase
 
             self::assertFalse(
                 $building && ($step->action instanceof Cut || $step->action instanceof Detach),
-                'Режут то, что уже уложили: ' . $step->describe(),
+                'Режут то, что уже уложили: '.$step->describe(),
             );
         }
     }
@@ -421,7 +421,6 @@ final class ScriptServiceTest extends AbstractTestCase
             self::assertNotSame('', trim($line), sprintf('Шаг %d нечем прочитать.', $number));
         }
     }
-
 
     /**
      * Графы, на которых видно все действия сразу: на одном связном резать

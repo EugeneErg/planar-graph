@@ -24,11 +24,11 @@ final readonly class Cover implements ActionInterface
     public function describe(): string
     {
         $list = implode(', ', array_map(
-            static fn (string $arena, array $walk): string => implode('-', $walk) . ' (арена ' . $arena . ')',
+            static fn (string $arena, array $walk): string => implode('-', $walk).' (арена '.$arena.')',
             array_keys($this->fields),
             $this->fields,
         ));
 
-        return ($this->merged ? 'объединить отложенные и уложить: ' : 'дуга накрыла отложенные, уложить вместе: ') . $list;
+        return ($this->merged ? 'объединить отложенные и уложить: ' : 'дуга накрыла отложенные, уложить вместе: ').$list;
     }
 }

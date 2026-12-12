@@ -37,25 +37,25 @@ final readonly class Cut implements ActionInterface
         $facts = [];
 
         if ($this->vertexes !== []) {
-            $facts[] = 'вынуть ' . Format::vertexes($this->vertexes);
+            $facts[] = 'вынуть '.Format::vertexes($this->vertexes);
         }
 
         if ($this->edges !== []) {
-            $facts[] = ($this->vertexes === [] ? 'вынуть рёбра ' : 'рёбра ') . Format::edges($this->edges);
+            $facts[] = ($this->vertexes === [] ? 'вынуть рёбра ' : 'рёбра ').Format::edges($this->edges);
         }
 
         $twins = [];
 
         if ($this->twinVertexes !== []) {
-            $twins[] = 'раздвоить ' . Format::vertexes($this->twinVertexes);
+            $twins[] = 'раздвоить '.Format::vertexes($this->twinVertexes);
         }
 
         if ($this->twinEdges !== []) {
-            $twins[] = 'рёбра ' . Format::edges($this->twinEdges);
+            $twins[] = 'рёбра '.Format::edges($this->twinEdges);
         }
 
-        return ($this->walk === null ? 'отрезать: ' : 'отрезать поле ' . implode('-', $this->walk) . ': ')
-            . implode('; ', array_filter([implode(', ', $facts), implode(', ', $twins)]))
-            . ' → арена ' . $this->arena;
+        return ($this->walk === null ? 'отрезать: ' : 'отрезать поле '.implode('-', $this->walk).': ')
+            .implode('; ', array_filter([implode(', ', $facts), implode(', ', $twins)]))
+            .' → арена '.$this->arena;
     }
 }

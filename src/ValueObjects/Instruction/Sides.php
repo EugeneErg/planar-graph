@@ -47,6 +47,6 @@ final readonly class Sides implements ActionInterface
             ? '—'
             : implode(', ', array_map(Format::vertexes(...), $list));
 
-        return 'стороны: внутри ' . $pieces($this->inside) . '; снаружи ' . $pieces($this->outside);
+        return 'стороны: внутри '.$pieces($this->inside).'; снаружи '.$pieces($this->outside);
     }
 }

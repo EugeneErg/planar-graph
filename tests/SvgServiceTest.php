@@ -356,11 +356,11 @@ final class SvgServiceTest extends AbstractTestCase
 
     public function testNothingIsWrittenToDisk(): void
     {
-        $before = glob(getcwd() . '/*.svg');
+        $before = glob(getcwd().'/*.svg');
 
         $this->getSvgService()->animate([$this->scene($this->square()), $this->scene($this->square(20))]);
 
-        self::assertSame($before, glob(getcwd() . '/*.svg'));
+        self::assertSame($before, glob(getcwd().'/*.svg'));
     }
 
     /**

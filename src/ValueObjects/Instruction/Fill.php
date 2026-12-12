@@ -23,6 +23,6 @@ final readonly class Fill implements ActionInterface
     {
         $waves = array_map(Format::vertexes(...), $this->waves);
 
-        return 'залить от ' . $this->from . ': ' . ($waves === [] ? '—' : implode(' → ', $waves));
+        return 'залить от '.$this->from.': '.($waves === [] ? '—' : implode(' → ', $waves));
     }
 }

@@ -21,7 +21,7 @@ final readonly class Graph implements ActionInterface
 
     public function describe(): string
     {
-        return 'граф  вершины: ' . Format::vertexes($this->vertexes)
-            . "\n      рёбра:   " . Format::edges($this->edges);
+        return 'граф  вершины: '.Format::vertexes($this->vertexes)
+            ."\n      рёбра:   ".Format::edges($this->edges);
     }
 }

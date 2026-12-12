@@ -663,7 +663,7 @@ final readonly class ArcService
     {
         return array_values(array_filter(
             $edges,
-            static fn (Edge $edge): bool => !in_array($edge, $excluded, true),
+            static fn (Edge $edge): bool => ! in_array($edge, $excluded, true),
         ));
     }
 

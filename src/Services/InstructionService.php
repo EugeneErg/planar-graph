@@ -111,7 +111,7 @@ final readonly class InstructionService
         $known = [];
 
         foreach ($this->getEdges($connections) as [$vertexA, $vertexB]) {
-            $known[$vertexA . '-' . $vertexB] = true;
+            $known[$vertexA.'-'.$vertexB] = true;
         }
 
         $steps = [];
@@ -136,7 +136,7 @@ final readonly class InstructionService
             $first = array_values(array_map(intval(...), $stage->produced[0]));
             $second = array_values(array_map(intval(...), $stage->produced[1]));
             [$tieA, $tieB] = $this->getTie($first, $known);
-            $known[min($tieA, $tieB) . '-' . max($tieA, $tieB)] = true;
+            $known[min($tieA, $tieB).'-'.max($tieA, $tieB)] = true;
             $pathFirst = $this->getPathAround($first, $tieB, $tieA);
             $pathSecond = $this->getPathAround($second, $tieA, $tieB);
             $circle = array_merge($pathFirst, array_slice($pathSecond, 1, -1));
@@ -161,7 +161,7 @@ final readonly class InstructionService
         $result = [];
 
         foreach ($steps as $part => $list) {
-            $result[] = new Lane('кусок ' . $arenas[$part], $list, $arenas[$part]);
+            $result[] = new Lane('кусок '.$arenas[$part], $list, $arenas[$part]);
         }
 
         return [$result, $faces];
@@ -280,7 +280,7 @@ final readonly class InstructionService
 
             $list[] = new Step(new Straighten());
             $list[] = new Step(new Relax());
-            $result[] = new Lane('кусок ' . $arenas[$number], $list, $arenas[$number]);
+            $result[] = new Lane('кусок '.$arenas[$number], $list, $arenas[$number]);
         }
 
         return $result;
@@ -399,7 +399,7 @@ final readonly class InstructionService
 
             if (isset($cycles[$arena])) {
                 unset($cycles[$arena]);
-                $copy = $arena . "'";
+                $copy = $arena."'";
                 $steps[] = new Step(new Twin($arena, $copy));
                 $faces[$copy] = $walk;
 
@@ -428,12 +428,12 @@ final readonly class InstructionService
         foreach ($face as $number => $vertex) {
             $next = $face[($number + 1) % $count];
 
-            if (! isset($known[min($vertex, $next) . '-' . max($vertex, $next)])) {
+            if (! isset($known[min($vertex, $next).'-'.max($vertex, $next)])) {
                 return [$vertex, $next];
             }
         }
 
-        throw new \LogicException('В новом поле нет связки: ' . implode('-', $face));
+        throw new \LogicException('В новом поле нет связки: '.implode('-', $face));
     }
 
     /**
@@ -457,7 +457,7 @@ final readonly class InstructionService
             }
         }
 
-        throw new \LogicException('Связки нет в поле: ' . implode('-', $face));
+        throw new \LogicException('Связки нет в поле: '.implode('-', $face));
     }
 
     /**
@@ -583,7 +583,7 @@ final readonly class InstructionService
             $branches = $found[$number] ?? [];
 
             if ($branches === []) {
-                $result[] = new Lane('арена ' . $arenas[$number], [new Step(new Biconnected($part))], $arenas[$number]);
+                $result[] = new Lane('арена '.$arenas[$number], [new Step(new Biconnected($part))], $arenas[$number]);
                 $pieces[$arenas[$number]] = $part;
 
                 continue;
@@ -611,15 +611,15 @@ final readonly class InstructionService
                     $this->getInducedEdges($branch, $connections),
                     [$at],
                     [],
-                    $arenas[$number] . $cut,
+                    $arenas[$number].$cut,
                 ));
-                $pieces[$arenas[$number] . $cut] = $branch;
+                $pieces[$arenas[$number].$cut] = $branch;
                 $rest = $left;
             }
 
             $steps[] = new Step(new Remain($rest, $arenas[$number]));
             $pieces[$arenas[$number]] = $rest;
-            $result[] = new Lane('арена ' . $arenas[$number], $steps, $arenas[$number]);
+            $result[] = new Lane('арена '.$arenas[$number], $steps, $arenas[$number]);
         }
 
         return [$result, $pieces];
@@ -663,7 +663,7 @@ final readonly class InstructionService
             $list = $rounds[$arena] ?? [];
 
             if ($list === []) {
-                $result[] = new Lane('арена ' . $arena, [new Step(new Whole($branch))], $arena);
+                $result[] = new Lane('арена '.$arena, [new Step(new Whole($branch))], $arena);
 
                 continue;
             }
@@ -671,12 +671,12 @@ final readonly class InstructionService
             $edges = [];
 
             foreach ($this->getInducedEdges($branch, $connections) as $edge) {
-                $edges[$edge[0] . '-' . $edge[1]] = $edge;
+                $edges[$edge[0].'-'.$edge[1]] = $edge;
             }
 
             $position = 0;
             $steps = $this->getArenaFieldSteps((string) $arena, $branch, $edges, $list, $position, true);
-            $result[] = new Lane('арена ' . $arena, $steps, (string) $arena);
+            $result[] = new Lane('арена '.$arena, $steps, (string) $arena);
         }
 
         return $result;
@@ -721,7 +721,7 @@ final readonly class InstructionService
             $walkEdges = $this->getWalkEdges($round['walk']);
             $last = $top
                 ? $position === count($rounds)
-                : array_diff_key($edges, array_flip(array_map(static fn (array $edge): string => $edge[0] . '-' . $edge[1], $walkEdges))) === [];
+                : array_diff_key($edges, array_flip(array_map(static fn (array $edge): string => $edge[0].'-'.$edge[1], $walkEdges))) === [];
 
             // Контур алгоритм тоже запирает, но ничего на нём уже не висит
             // и спрашивать не о чем: запирание без ответа — светофор.
@@ -768,19 +768,19 @@ final readonly class InstructionService
             }
 
             $number++;
-            $cut = $this->getFieldCut($round['walk'], $arena . '.' . $number, $inside, $edges, $uses);
+            $cut = $this->getFieldCut($round['walk'], $arena.'.'.$number, $inside, $edges, $uses);
             $steps[] = new Step($cut);
             $vertexes = array_values(array_diff($vertexes, $cut->vertexes));
 
             foreach ($cut->edges as [$vertexA, $vertexB]) {
-                unset($edges[$vertexA . '-' . $vertexB]);
+                unset($edges[$vertexA.'-'.$vertexB]);
             }
 
             if ($inside !== []) {
                 $inner = [];
 
                 foreach (array_merge($cut->edges, $cut->twinEdges) as $edge) {
-                    $inner[$edge[0] . '-' . $edge[1]] = $edge;
+                    $inner[$edge[0].'-'.$edge[1]] = $edge;
                 }
 
                 $steps[] = new Step(new Stage('разобрать отрезанное'), [new Lane('', $this->getArenaFieldSteps(
@@ -790,7 +790,7 @@ final readonly class InstructionService
                     $rounds,
                     $position,
                     false,
-                    array_fill_keys(array_map(static fn (array $edge): string => $edge[0] . '-' . $edge[1], $this->getWalkEdges($round['walk'])), 1),
+                    array_fill_keys(array_map(static fn (array $edge): string => $edge[0].'-'.$edge[1], $this->getWalkEdges($round['walk'])), 1),
                 ), $cut->arena)]);
             }
 
@@ -978,7 +978,7 @@ final readonly class InstructionService
         $twinEdges = [];
 
         foreach ($this->getWalkEdges($walk) as $edge) {
-            $name = $edge[0] . '-' . $edge[1];
+            $name = $edge[0].'-'.$edge[1];
             $uses[$name] = ($uses[$name] ?? 0) + 1;
             $uses[$name] === 1 ? $twinEdges[] = $edge : $moved[$name] = $edge;
         }
@@ -1194,7 +1194,7 @@ final readonly class InstructionService
         $result = '';
 
         do {
-            $result = chr(65 + $number % 26) . $result;
+            $result = chr(65 + $number % 26).$result;
             $number = intdiv($number, 26) - 1;
         } while ($number >= 0);
 

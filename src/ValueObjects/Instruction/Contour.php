@@ -21,6 +21,6 @@ final readonly class Contour implements ActionInterface
 
     public function describe(): string
     {
-        return 'остался контур ' . implode('-', $this->walk) . ' — арена ' . $this->arena;
+        return 'остался контур '.implode('-', $this->walk).' — арена '.$this->arena;
     }
 }

@@ -22,7 +22,7 @@ final readonly class Cut implements ActionInterface
 
     public function describe(): string
     {
-        return 'вырезать грань ' . implode('-', $this->walk);
+        return 'вырезать грань '.implode('-', $this->walk);
     }
 
     public function isQuestion(): bool

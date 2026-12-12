@@ -575,12 +575,12 @@ final class StoryServiceTest extends AbstractTestCase
                     sprintf('В кадре %d куску %d досталось место %d, которого на столе %d нет.', $number, $id, $place, $table),
                 );
                 self::assertArrayNotHasKey(
-                    $table . ':' . $place,
+                    $table.':'.$place,
                     $taken,
-                    sprintf('В кадре %d куски %d и %d стоят на одном месте.', $number, $taken[$table . ':' . $place] ?? 0, $id),
+                    sprintf('В кадре %d куски %d и %d стоят на одном месте.', $number, $taken[$table.':'.$place] ?? 0, $id),
                 );
 
-                $taken[$table . ':' . $place] = $id;
+                $taken[$table.':'.$place] = $id;
             }
         }
     }
@@ -1157,7 +1157,7 @@ final class StoryServiceTest extends AbstractTestCase
 
             // Одинокая вершина сама себе кусок: рёбер, по которым её можно
             // было бы к чему-то отнести, у неё нет.
-            $moved[$at[self::pointKey($was)] ?? 'v' . $key] = true;
+            $moved[$at[self::pointKey($was)] ?? 'v'.$key] = true;
         }
 
         return count($moved);
@@ -1347,6 +1347,6 @@ final class StoryServiceTest extends AbstractTestCase
 
     private static function pointKey(Point2D $point): string
     {
-        return round($point->x, 6) . ',' . round($point->y, 6);
+        return round($point->x, 6).','.round($point->y, 6);
     }
 }

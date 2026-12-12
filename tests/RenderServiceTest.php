@@ -88,9 +88,9 @@ final class RenderServiceTest extends AbstractTestCase
     public static function getGraphs(): array
     {
         return [
-            'много кусков' => [require __DIR__ . '/Cases/Graphs/ManyParts.php'],
-            'колёса' => [require __DIR__ . '/Cases/Graphs/SevenFields.php'],
-            'разбор отрезанного' => [require __DIR__ . '/Cases/Graphs/Nested.php'],
+            'много кусков' => [require __DIR__.'/Cases/Graphs/ManyParts.php'],
+            'колёса' => [require __DIR__.'/Cases/Graphs/SevenFields.php'],
+            'разбор отрезанного' => [require __DIR__.'/Cases/Graphs/Nested.php'],
         ];
     }
 

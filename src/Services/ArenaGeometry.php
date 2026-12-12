@@ -206,9 +206,9 @@ final class ArenaGeometry
         // начинается — оно отходит, чтобы укладка росла не поверх него.
         foreach ($this->firsts as $part => $first) {
             if ($first !== $part && isset($this->arenas[$part])) {
-                $this->parents[$part . self::ASIDE] = $part;
-                $this->sizes[$part . self::ASIDE] = count($this->arenas[$part]);
-                $this->born[$part . self::ASIDE] = $this->arenas[$part];
+                $this->parents[$part.self::ASIDE] = $part;
+                $this->sizes[$part.self::ASIDE] = count($this->arenas[$part]);
+                $this->born[$part.self::ASIDE] = $this->arenas[$part];
             }
         }
 
@@ -375,7 +375,7 @@ final class ArenaGeometry
 
         foreach (array_keys($places) as $name) {
             $frame = match (true) {
-                $action instanceof Build => (string) $name === $action->arena ? $arena : $arena . self::ASIDE,
+                $action instanceof Build => (string) $name === $action->arena ? $arena : $arena.self::ASIDE,
                 $action instanceof Relax,
                 $action instanceof Straighten,
                 $action instanceof Cover => $arena,
@@ -1164,7 +1164,7 @@ final class ArenaGeometry
     private function getBuildPlaces(Build $build, string $part): array
     {
         $result = [$build->arena => $this->getDrawn($build->arena, $part, $this->drawing)];
-        $aside = $part . self::ASIDE;
+        $aside = $part.self::ASIDE;
 
         if (($this->firsts[$part] ?? null) === $build->arena && isset($this->centers[$aside])) {
             $present = $this->arenas[$part] ?? [];
@@ -1392,7 +1392,7 @@ final class ArenaGeometry
 
     private static function edgeName(int $vertexA, int $vertexB): string
     {
-        return min($vertexA, $vertexB) . '-' . max($vertexA, $vertexB);
+        return min($vertexA, $vertexB).'-'.max($vertexA, $vertexB);
     }
 
     /**
