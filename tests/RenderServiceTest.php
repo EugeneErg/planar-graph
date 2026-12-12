@@ -6,7 +6,6 @@ namespace Tests;
 
 use EugeneErg\Graphs\Aggregates\SliceAggregate;
 use EugeneErg\Graphs\Aggregates\Trace;
-use EugeneErg\Graphs\Services\ArenaGeometry;
 use EugeneErg\Graphs\Services\InstructionService;
 use EugeneErg\Graphs\Services\RenderService;
 use EugeneErg\Graphs\ValueObjects\Scene;
@@ -108,7 +107,7 @@ final class RenderServiceTest extends AbstractTestCase
         $trace = new Trace();
         $frames = $this->getPlanarService()->connectionsToFrames($connections, new SliceAggregate(new ZeroSlice()), 100.0, $trace);
         $instruction = (new InstructionService())->build($trace, $connections);
-        $geometry = new ArenaGeometry();
+        $geometry = self::factory()->arenaGeometry();
 
         return (new RenderService())->render($geometry->layout(
             $instruction,

@@ -79,11 +79,13 @@ php examples/render.php Big1 > big1.svg
 ## Как пользоваться
 
 ```php
+$planarService = (new PlanarServiceFactory())->create();
 $svg = $planarService->connectionsToSvg($connections, new SliceAggregate(new ZeroSlice()));
 ```
 
 `$connections` — симметричная матрица смежности `[вершина => [вершина => true]]`.
-Как собрать `$planarService` со всеми зависимостями, видно в `examples/render.php`.
+Сервисы собирает `PlanarServiceFactory`: сами они зависимостей не создают,
+всё приходит в конструктор, поэтому любую часть можно подменить.
 
 Если граф непланарный, бросается `NotPlanarGraphException`; если вход
 неверен (направленная связь, петля, не-число вместо вершины) —

@@ -6,10 +6,8 @@ namespace Tests;
 
 use EugeneErg\Graphs\Aggregates\SliceAggregate;
 use EugeneErg\Graphs\Aggregates\Trace;
-use EugeneErg\Graphs\Services\ScriptService;
 use EugeneErg\Graphs\ValueObjects\Piece;
 use EugeneErg\Graphs\ValueObjects\Scene;
-use EugeneErg\Graphs\ValueObjects\Script\ActionInterface;
 use EugeneErg\Graphs\ValueObjects\Script\Aside;
 use EugeneErg\Graphs\ValueObjects\Script\Block;
 use EugeneErg\Graphs\ValueObjects\Script\Build;
@@ -208,7 +206,7 @@ final class ScriptServiceTest extends AbstractTestCase
         // Что останется в конце — то алгоритм ветвями и назвал.
         $pieces = [self::sorted(array_map(intval(...), array_keys($connections)))];
 
-        foreach ((new ScriptService())->compile($trace, $connections)->of(Detach::class) as $step) {
+        foreach (self::factory()->script()->compile($trace, $connections)->of(Detach::class) as $step) {
             foreach ($step->actions() as $action) {
                 self::assertInstanceOf(Detach::class, $action);
                 $whole = self::sorted(array_merge($action->part, $action->rest));
@@ -585,6 +583,6 @@ final class ScriptServiceTest extends AbstractTestCase
             $trace,
         );
 
-        return (new ScriptService())->compile($trace, $connections);
+        return self::factory()->script()->compile($trace, $connections);
     }
 }

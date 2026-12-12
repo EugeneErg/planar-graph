@@ -6,8 +6,6 @@ namespace Tests;
 
 use EugeneErg\Graphs\Aggregates\SliceAggregate;
 use EugeneErg\Graphs\Aggregates\Trace;
-use EugeneErg\Graphs\Services\MotionService;
-use EugeneErg\Graphs\Services\StoryService;
 use EugeneErg\Graphs\ValueObjects\Point2D;
 use EugeneErg\Graphs\ValueObjects\Scene;
 use EugeneErg\Graphs\ValueObjects\Stage;
@@ -37,7 +35,7 @@ final class StoryServiceTest extends AbstractTestCase
         foreach (self::getGraphs() as [$connections]) {
             [$trace, $frames] = $this->trace($connections);
 
-            foreach ((new StoryService())->build($trace, $frames, $connections) as $scene) {
+            foreach (self::factory()->story()->build($trace, $frames, $connections) as $scene) {
                 $shown[$scene->kind->value ?? ''] = true;
             }
         }
@@ -67,7 +65,7 @@ final class StoryServiceTest extends AbstractTestCase
         [$trace, $frames] = $this->trace($connections);
         $shown = [];
 
-        foreach ((new StoryService())->build($trace, $frames, $connections) as $scene) {
+        foreach (self::factory()->story()->build($trace, $frames, $connections) as $scene) {
             $shown[$scene->kind->value ?? ''] = true;
         }
 
@@ -230,7 +228,7 @@ final class StoryServiceTest extends AbstractTestCase
     public function testLayoutIsBuiltFieldByField(): void
     {
         [$trace, $frames, $connections] = $this->trace(self::getBig1());
-        $scenes = (new StoryService())->build($trace, $frames, $connections);
+        $scenes = self::factory()->story()->build($trace, $frames, $connections);
         $counts = [];
         $total = null;
 
@@ -273,7 +271,7 @@ final class StoryServiceTest extends AbstractTestCase
     public function testHalfCutEdgeIsMarkedUntilSecondCut(): void
     {
         [$trace, $frames, $connections] = $this->trace(self::getTriangleInTriangle());
-        $scenes = (new StoryService())->build($trace, $frames, $connections);
+        $scenes = self::factory()->story()->build($trace, $frames, $connections);
         $marked = [];
 
         foreach ($scenes as $number => $scene) {
@@ -311,7 +309,7 @@ final class StoryServiceTest extends AbstractTestCase
     public function testRelaxationStartsRightAfterBuilding(): void
     {
         [$trace, $frames, $connections] = $this->trace(self::getBig1());
-        $scenes = (new StoryService())->build($trace, $frames, $connections);
+        $scenes = self::factory()->story()->build($trace, $frames, $connections);
         $relax = array_values(array_filter(
             $scenes,
             static fn (Scene $scene): bool => $scene->kind === StageKind::Relax,
@@ -335,10 +333,10 @@ final class StoryServiceTest extends AbstractTestCase
     public function testRelaxationNeverCrosses(array $connections): void
     {
         [$trace, $frames] = $this->trace($connections);
-        $motion = new MotionService();
+        $motion = self::factory()->motion();
         $edges = $motion->getEdges($connections);
         $scenes = array_values(array_filter(
-            (new StoryService())->build($trace, $frames, $connections),
+            self::factory()->story()->build($trace, $frames, $connections),
             static fn (Scene $scene): bool => $scene->kind === StageKind::Relax,
         ));
 
@@ -362,7 +360,7 @@ final class StoryServiceTest extends AbstractTestCase
     {
         $connections = self::merge(self::getSimpleTriangle(), self::getRectangle());
         [$trace, $frames] = $this->trace($connections);
-        $scenes = (new StoryService())->build($trace, $frames, $connections);
+        $scenes = self::factory()->story()->build($trace, $frames, $connections);
         $scene = $this->findScene($scenes, StageKind::Components);
 
         $first = $this->boundsOf($scene, [0, 1, 2]);
@@ -383,7 +381,7 @@ final class StoryServiceTest extends AbstractTestCase
     public function testArticulationVertexIsDuplicatedWhenBranchesAreCut(): void
     {
         [$trace, $frames, $connections] = $this->trace(self::getSmallTree());
-        $scenes = (new StoryService())->build($trace, $frames, $connections);
+        $scenes = self::factory()->story()->build($trace, $frames, $connections);
         $spots = $this->spotsOf($this->findLastScene($scenes, StageKind::Branches));
 
         self::assertSame(2, $spots[4] ?? 0, 'Вершина 4 лежит в двух ветвях.');
@@ -397,7 +395,7 @@ final class StoryServiceTest extends AbstractTestCase
     public function testBuildBringsCopiesBackOntoTheirVertex(): void
     {
         [$trace, $frames, $connections] = $this->trace(self::getSmallTree());
-        $scenes = (new StoryService())->build($trace, $frames, $connections);
+        $scenes = self::factory()->story()->build($trace, $frames, $connections);
         $spots = $this->spotsOf($scenes[count($scenes) - 1]);
 
         self::assertCount(count($frames[0]), $spots, 'В готовой укладке должны быть все вершины.');
@@ -414,7 +412,7 @@ final class StoryServiceTest extends AbstractTestCase
     public function testCutFieldTakesItsOwnCopyOfSharedVertexes(): void
     {
         [$trace, $frames, $connections] = $this->trace(self::getTriangleInTriangle());
-        $scenes = (new StoryService())->build($trace, $frames, $connections);
+        $scenes = self::factory()->story()->build($trace, $frames, $connections);
         $scene = $this->findLastScene($scenes, StageKind::Field);
         $spots = $this->spotsOf($scene);
 
@@ -440,7 +438,7 @@ final class StoryServiceTest extends AbstractTestCase
     public function testCutPiecesDoNotOverlap(): void
     {
         [$trace, $frames, $connections] = $this->trace(self::getTriangleInTriangle());
-        $scenes = (new StoryService())->build($trace, $frames, $connections);
+        $scenes = self::factory()->story()->build($trace, $frames, $connections);
         $scene = $this->findLastScene($scenes, StageKind::Field);
         $seen = [];
 
@@ -473,7 +471,7 @@ final class StoryServiceTest extends AbstractTestCase
     public function testNothingAppearsOutOfThinAir(array $connections): void
     {
         [$trace, $frames] = $this->trace($connections);
-        $scenes = (new StoryService())->build($trace, $frames, $connections);
+        $scenes = self::factory()->story()->build($trace, $frames, $connections);
         $vertexes = array_keys($scenes[0]->vertexes);
         $edges = array_keys($scenes[0]->edges);
         sort($vertexes);
@@ -521,7 +519,7 @@ final class StoryServiceTest extends AbstractTestCase
     public function testCutPieceKeepsItsPlaceForever(): void
     {
         [$trace, , $connections] = $this->trace(self::getBig1());
-        $plan = (new StoryService())->getCutPlan($trace, $connections);
+        $plan = self::factory()->story()->getCutPlan($trace, $connections);
         $places = [];
 
         for ($number = 0; $number <= $plan->getLastState(); $number++) {
@@ -553,7 +551,7 @@ final class StoryServiceTest extends AbstractTestCase
     public function testEveryPieceHasAPlaceOfItsOwn(array $connections): void
     {
         [$trace, , $links] = $this->trace($connections);
-        $plan = (new StoryService())->getCutPlan($trace, $links);
+        $plan = self::factory()->story()->getCutPlan($trace, $links);
 
         self::assertNotSame([], $plan->getState(0)['live'], 'В первом кадре лежит хотя бы сам граф.');
 
@@ -598,7 +596,7 @@ final class StoryServiceTest extends AbstractTestCase
     {
         [$trace, $frames, $links] = $this->trace($connections);
         $geometry = $this->getGeometryService();
-        $scenes = (new StoryService())->build($trace, $frames, $links);
+        $scenes = self::factory()->story()->build($trace, $frames, $links);
 
         self::assertNotSame([], $scenes, 'Рассказ не бывает пустым.');
 
@@ -676,7 +674,7 @@ final class StoryServiceTest extends AbstractTestCase
     public function testDisconnectedGraphsDoNotShareTheTable(array $connections, array $first, array $second): void
     {
         [$trace, $frames] = $this->trace($connections);
-        $scenes = (new StoryService())->build($trace, $frames, $connections);
+        $scenes = self::factory()->story()->build($trace, $frames, $connections);
 
         foreach ($scenes as $number => $scene) {
             if ($scene->kind === StageKind::Graph || $scene->kind === StageKind::Fill) {
@@ -712,7 +710,7 @@ final class StoryServiceTest extends AbstractTestCase
         $geometry = $this->getGeometryService();
         $parts = array_replace(array_fill_keys($first, 0), array_fill_keys($second, 1));
 
-        foreach ((new StoryService())->build($trace, $frames, $connections) as $number => $scene) {
+        foreach (self::factory()->story()->build($trace, $frames, $connections) as $number => $scene) {
             $edges = [];
 
             foreach ($scene->edges as $key => [$from, $to]) {
@@ -761,7 +759,7 @@ final class StoryServiceTest extends AbstractTestCase
     public function testEveryRingIsFollowedByItsCut(array $connections): void
     {
         [$trace, $frames, $links] = $this->trace($connections);
-        $scenes = (new StoryService())->build($trace, $frames, $links);
+        $scenes = self::factory()->story()->build($trace, $frames, $links);
 
         self::assertNotSame([], $scenes, 'Рассказ не бывает пустым.');
 
@@ -808,7 +806,7 @@ final class StoryServiceTest extends AbstractTestCase
     {
         $connections = self::merge(self::getSmallTree(), self::getSimpleTriangle());
         [$trace, $frames] = $this->trace($connections);
-        $scenes = (new StoryService())->build($trace, $frames, $connections);
+        $scenes = self::factory()->story()->build($trace, $frames, $connections);
         $scene = $this->findScene($scenes, StageKind::Branches);
         $vertexes = [];
 
@@ -829,7 +827,7 @@ final class StoryServiceTest extends AbstractTestCase
     {
         [$trace, $frames] = $this->trace($connections);
 
-        foreach ((new StoryService())->build($trace, $frames, $connections) as $number => $scene) {
+        foreach (self::factory()->story()->build($trace, $frames, $connections) as $number => $scene) {
             $points = [];
 
             foreach ($scene->vertexes as $point) {
@@ -859,7 +857,7 @@ final class StoryServiceTest extends AbstractTestCase
     public function testLayoutGrowsByOneFieldAtATime(array $connections): void
     {
         [$trace, $frames, $links] = $this->trace($connections);
-        $scenes = (new StoryService())->build($trace, $frames, $links);
+        $scenes = self::factory()->story()->build($trace, $frames, $links);
 
         self::assertNotSame([], $scenes, 'Рассказ не бывает пустым.');
 
@@ -888,7 +886,7 @@ final class StoryServiceTest extends AbstractTestCase
     public function testPartsAreCutOneAtATime(array $connections): void
     {
         [$trace, $frames, $links] = $this->trace($connections);
-        $scenes = (new StoryService())->build($trace, $frames, $links);
+        $scenes = self::factory()->story()->build($trace, $frames, $links);
 
         self::assertNotSame([], $scenes, 'Рассказ не бывает пустым.');
 
@@ -920,7 +918,7 @@ final class StoryServiceTest extends AbstractTestCase
     public function testLayoutGrowsPieceByPiece(array $connections): void
     {
         [$trace, $frames, $links] = $this->trace($connections);
-        $scenes = (new StoryService())->build($trace, $frames, $links);
+        $scenes = self::factory()->story()->build($trace, $frames, $links);
         $allowed = self::countParts($links);
         $islands = [];
 
@@ -982,7 +980,7 @@ final class StoryServiceTest extends AbstractTestCase
     public function testFieldsAreBuiltInTheOrderTheAlgorithmLaidThem(array $connections): void
     {
         [$trace, , $links] = $this->trace($connections);
-        $plan = (new StoryService())->getCutPlan($trace, $links);
+        $plan = self::factory()->story()->getCutPlan($trace, $links);
         $steps = self::edgeSteps($trace);
         $tables = [];
 
@@ -1074,7 +1072,7 @@ final class StoryServiceTest extends AbstractTestCase
     public function testPaintCrawlsAlongEdges(array $connections): void
     {
         [$trace, $frames, $links] = $this->trace($connections);
-        $scenes = (new StoryService())->build($trace, $frames, $links);
+        $scenes = self::factory()->story()->build($trace, $frames, $links);
         $flows = 0;
 
         foreach ($scenes as $number => $scene) {
@@ -1287,7 +1285,7 @@ final class StoryServiceTest extends AbstractTestCase
     public function testLayoutIsBuiltIntoARealDrawing(array $connections): void
     {
         [$trace, $frames, $links] = $this->trace($connections);
-        $scenes = (new StoryService())->build($trace, $frames, $links);
+        $scenes = self::factory()->story()->build($trace, $frames, $links);
         $built = null;
 
         foreach ($scenes as $scene) {

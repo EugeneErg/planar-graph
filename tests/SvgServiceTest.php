@@ -6,7 +6,6 @@ namespace Tests;
 
 use DOMDocument;
 use DOMXPath;
-use EugeneErg\Graphs\Services\SvgService;
 use EugeneErg\Graphs\ValueObjects\Point2D;
 use EugeneErg\Graphs\ValueObjects\Scene;
 use LogicException;
@@ -138,7 +137,7 @@ final class SvgServiceTest extends AbstractTestCase
     {
         $radius = 11.0;
         $gap = 3.2;
-        $service = new SvgService(vertexRadius: $radius, minVertexGap: $gap);
+        $service = self::factory()->svg(vertexRadius: $radius, minVertexGap: $gap);
         $tight = [
             0 => new Point2D(0, 0),
             1 => new Point2D(2, 0),
@@ -182,7 +181,7 @@ final class SvgServiceTest extends AbstractTestCase
             ],
         );
 
-        $document = $this->parse((new SvgService(vertexRadius: $radius))->animate([$tight, $tight]));
+        $document = $this->parse(self::factory()->svg(vertexRadius: $radius)->animate([$tight, $tight]));
         $points = [];
 
         foreach (['0', '1', '2', '3'] as $vertex) {

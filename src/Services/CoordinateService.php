@@ -36,10 +36,10 @@ final readonly class CoordinateService
     private const int EVEN_DIRECTIONS = 16;
 
     public function __construct(
-        private GeometryService $geometry = new GeometryService(),
+        private GeometryService $geometry,
+        private MotionService $motion,
         private int $maxIterations = 800,
         private float $accuracy = 0.01,
-        private MotionService $motion = new MotionService(),
     ) {
     }
 

@@ -17,7 +17,7 @@ use EugeneErg\Graphs\ValueObjects\Point2D;
  */
 final readonly class MotionService
 {
-    public function __construct(private GeometryService $geometry = new GeometryService())
+    public function __construct(private GeometryService $geometry)
     {
     }
 

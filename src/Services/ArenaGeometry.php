@@ -163,8 +163,8 @@ final class ArenaGeometry
     private array $layered = [];
 
     public function __construct(
-        private readonly PlaceService $place = new PlaceService(),
-        private readonly GeometryService $geometry = new GeometryService(),
+        private readonly PlaceService $place,
+        private readonly GeometryService $geometry,
     ) {
     }
 

@@ -38,9 +38,9 @@ readonly class PlanarService
         private VertexService $vertexService,
         private ArcService $arcService,
         private CoordinateService $coordinateService,
-        private SvgService $svgService = new SvgService(),
-        private StoryService $storyService = new StoryService(),
-        private GeometryService $geometry = new GeometryService(),
+        private SvgService $svgService,
+        private StoryService $storyService,
+        private GeometryService $geometry,
     ) {
     }
 
