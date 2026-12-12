@@ -157,18 +157,9 @@ final class CoordinateServiceTest extends AbstractTestCase
     public function testRelaxIsDeterministic(): void
     {
         [$outerEdge, $faces, $frames] = $this->relax('Big1');
-        $repeated = $this->getCoordinateService()->relaxSteps($outerEdge, $faces, $frames[0]);
+        $repeated = self::factory()->relaxation()->relaxSteps($outerEdge, $faces, $frames[0]);
 
         self::assertEquals($frames, $repeated);
-    }
-
-    public function testRelaxCoordinatesReturnsLastStep(): void
-    {
-        [$outerEdge, $faces, $frames] = $this->relax('TriangleInTriangle');
-
-        $actual = $this->getCoordinateService()->relaxCoordinates($outerEdge, $faces, $frames[0]);
-
-        self::assertEquals($frames[count($frames) - 1], $actual);
     }
 
     public function testRelaxOfLayoutWithoutInnerVertexesChangesNothing(): void
@@ -180,7 +171,7 @@ final class CoordinateServiceTest extends AbstractTestCase
             2 => new Point2D(-86.6, 50),
         ];
 
-        $frames = $this->getCoordinateService()->relaxSteps($outerEdge, [$outerEdge], $coordinates);
+        $frames = self::factory()->relaxation()->relaxSteps($outerEdge, [$outerEdge], $coordinates);
 
         self::assertSame([$coordinates], $frames);
     }
@@ -194,7 +185,7 @@ final class CoordinateServiceTest extends AbstractTestCase
     #[Group('perf')]
     public function testRelaxOfBigGraphIsFast(): void
     {
-        $service = self::factory()->coordinate(200);
+        $service = self::factory()->relaxation();
         [$outerEdge, $faces, $frames] = $this->relax('Big1');
 
         $start = microtime(true);
@@ -234,6 +225,6 @@ final class CoordinateServiceTest extends AbstractTestCase
             $service->getCoordinates(new Topology($outerEdge, $arcs), 100.0),
         );
 
-        return [$outerEdge, $faces, $service->relaxSteps($outerEdge, $faces, $coordinates)];
+        return [$outerEdge, $faces, self::factory()->relaxation()->relaxSteps($outerEdge, $faces, $coordinates)];
     }
 }

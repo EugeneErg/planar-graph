@@ -7,7 +7,7 @@ namespace EugeneErg\Graphs\ValueObjects\Instruction;
 /**
  * Собранная укладка расслабляется: внешняя грань стоит, внутренние
  * вершины расходятся, пока рисунок не станет читаемым
- * (`CoordinateService::relaxSteps`).
+ * (`RelaxationInterface::relaxSteps`).
  */
 final readonly class Relax implements ActionInterface
 {
