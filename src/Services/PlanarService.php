@@ -38,6 +38,7 @@ readonly class PlanarService
         private VertexService $vertexService,
         private ArcService $arcService,
         private CoordinateService $coordinateService,
+        private RelaxationInterface $relaxation,
         private SvgService $svgService,
         private StoryService $storyService,
         private GeometryService $geometry,
@@ -242,7 +243,7 @@ readonly class PlanarService
 
         return array_merge(
             [$coordinates],
-            $this->coordinateService->relaxSteps($outerEdge, $faces, $barycentric),
+            $this->relaxation->relaxSteps($outerEdge, $faces, $barycentric),
         );
     }
 

@@ -7,14 +7,17 @@ namespace EugeneErg\Graphs;
 use EugeneErg\Graphs\Services\ArcService;
 use EugeneErg\Graphs\Services\ArenaGeometry;
 use EugeneErg\Graphs\Services\CanvasService;
+use EugeneErg\Graphs\Services\ClearanceService;
 use EugeneErg\Graphs\Services\CoordinateService;
 use EugeneErg\Graphs\Services\EdgeService;
+use EugeneErg\Graphs\Services\EvenRelaxation;
 use EugeneErg\Graphs\Services\GeometryService;
 use EugeneErg\Graphs\Services\GraphService;
 use EugeneErg\Graphs\Services\IntersectionService;
 use EugeneErg\Graphs\Services\MotionService;
 use EugeneErg\Graphs\Services\PlaceService;
 use EugeneErg\Graphs\Services\PlanarService;
+use EugeneErg\Graphs\Services\RelaxationInterface;
 use EugeneErg\Graphs\Services\ScriptService;
 use EugeneErg\Graphs\Services\StoryService;
 use EugeneErg\Graphs\Services\SvgService;
@@ -31,7 +34,11 @@ use EugeneErg\Graphs\Services\VertexService;
  */
 final class PlanarServiceFactory
 {
-    public function create(): PlanarService
+    /**
+     * @param RelaxationInterface|null $relaxation своё расслабление вместо
+     *                                             выравнивания просветов
+     */
+    public function create(?RelaxationInterface $relaxation = null): PlanarService
     {
         $canvas = $this->canvas();
         $graph = $this->graph($canvas);
@@ -44,6 +51,7 @@ final class PlanarServiceFactory
             new VertexService($graph, $edge),
             new ArcService(),
             $this->coordinate(),
+            $relaxation ?? $this->relaxation(),
             $this->svg(),
             $this->story(),
             $this->geometry(),
@@ -87,9 +95,23 @@ final class PlanarServiceFactory
         return new PlaceService();
     }
 
+    public function clearance(): ClearanceService
+    {
+        return new ClearanceService($this->geometry());
+    }
+
     public function coordinate(int $maxIterations = 800, float $accuracy = 0.01): CoordinateService
     {
-        return new CoordinateService($this->geometry(), $this->motion(), $maxIterations, $accuracy);
+        return new CoordinateService($this->geometry(), $this->motion(), $this->clearance(), $maxIterations, $accuracy);
+    }
+
+    /**
+     * Расслабление по умолчанию — выравнивание просветов. Другое подставляется
+     * в `PlanarService` через `RelaxationInterface`.
+     */
+    public function relaxation(float $accuracy = 0.01): RelaxationInterface
+    {
+        return new EvenRelaxation($this->geometry(), $this->motion(), $this->clearance(), $accuracy);
     }
 
     public function script(): ScriptService

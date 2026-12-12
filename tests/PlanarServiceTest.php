@@ -9,6 +9,8 @@ use EugeneErg\Graphs\Aggregates\SliceAggregate;
 use EugeneErg\Graphs\Exceptions\InvalidConnectionException;
 use EugeneErg\Graphs\Exceptions\InvalidVertexValueException;
 use EugeneErg\Graphs\Exceptions\NotPlanarGraphException;
+use EugeneErg\Graphs\Services\RelaxationInterface;
+use EugeneErg\Graphs\ValueObjects\Edge;
 use EugeneErg\Graphs\ValueObjects\Point2D;
 use EugeneErg\Graphs\ValueObjects\ZeroSlice;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -139,6 +141,27 @@ final class PlanarServiceTest extends AbstractTestCase
         self::assertSame(0, self::countCrossings($connections, $coordinates));
         self::assertSame(array_keys($connections), array_keys($coordinates));
         self::assertGreaterThan(1.0, self::getMinVertexDistance($coordinates));
+    }
+
+    /**
+     * Расслабление подменяется через RelaxationInterface: без него остаётся
+     * укладка Татта — неровная, но такая же плоская.
+     */
+    public function testRelaxationCanBeReplaced(): void
+    {
+        $noRelaxation = new class () implements RelaxationInterface {
+            public function relaxSteps(Edge $outerEdge, array $edges, array $coordinates): array
+            {
+                return [$coordinates];
+            }
+        };
+        $connections = self::getBig1();
+
+        $plain = self::factory()->create($noRelaxation)
+            ->connectionsToCoordinates($connections, new SliceAggregate(new ZeroSlice()));
+
+        self::assertSame(0, self::countCrossings($connections, $plain));
+        self::assertNotEquals($this->layout($connections), $plain, 'Подменённое расслабление не сработало.');
     }
 
     public function testLayoutIsDeterministic(): void
