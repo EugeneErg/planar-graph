@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace EugeneErg\Graphs\Services;
 
 use EugeneErg\Graphs\Aggregates\Trace;
-use EugeneErg\Graphs\ValueObjects\Angle;
 use EugeneErg\Graphs\ValueObjects\Arc;
 use EugeneErg\Graphs\ValueObjects\Edge;
 use EugeneErg\Graphs\ValueObjects\GravityInterface;
@@ -580,7 +579,7 @@ final readonly class CoordinateService
      *
      * @return array<int, Point2D>
      */
-    private function getCircle(array $vertexes, float $radius, ?Point2D $center = null, ?Angle $startAngle = null): array
+    private function getCircle(array $vertexes, float $radius, ?Point2D $center = null): array
     {
         $vertexes = array_values(array_unique($vertexes));
         $vertexCount = count($vertexes);
@@ -595,22 +594,16 @@ final readonly class CoordinateService
             return array_fill_keys($vertexes, $center);
         }
 
-        $startAngle ??= new Angle();
-        $angle = Angle::pi(2)->divided($vertexCount);
+        // Первая вершина — сверху, дальше по часовой стрелке.
+        $step = M_PI * 2 / $vertexCount;
         $result = [];
-        $pos = 0;
 
-        foreach ($vertexes as $vertex) {
-            $result[$vertex] = $this->getPoint($radius, $startAngle->plus($angle->times($pos)), $center);
-            $pos++;
+        foreach ($vertexes as $position => $vertex) {
+            $angle = $step * $position;
+            $result[$vertex] = new Point2D($center->x + $radius * sin($angle), $center->y + $radius * -cos($angle));
         }
 
         return $result;
-    }
-
-    private function getPoint(float $distance, Angle $angle, Point2D $center): Point2D
-    {
-        return new Point2D($center->x + $distance * $angle->sin(), $center->y + $distance * -$angle->cos());
     }
 
     /** @return array<int, float> вершина => положение на дуге от 0 до 1 */
