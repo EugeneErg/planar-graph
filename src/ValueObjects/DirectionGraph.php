@@ -7,7 +7,7 @@ namespace EugeneErg\Graphs\ValueObjects;
 final class DirectionGraph implements GraphInterface
 {
     /**
-     * @param int[][] $connections
+     * @param array<int, array<int, int>> $connections
      * @param int[] $vertexes
      */
     public function __construct(private array $connections, public readonly array $vertexes)
@@ -28,6 +28,9 @@ final class DirectionGraph implements GraphInterface
         return $this->vertexes;
     }
 
+    /**
+     * @return array<int, array<int, int>>
+     */
     public function getConnections(): array
     {
         return $this->connections;
@@ -48,6 +51,9 @@ final class DirectionGraph implements GraphInterface
         return $this->vertexes[$position];
     }
 
+    /**
+     * @return array<int, int>|null
+     */
     public function getConnection(int $vertex): ?array
     {
         return $this->connections[$vertex] ?? null;

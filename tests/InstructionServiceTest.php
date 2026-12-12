@@ -35,7 +35,7 @@ final class InstructionServiceTest extends AbstractTestCase
      */
     public function testInstructionReadsLikeTheAlgorithm(): void
     {
-        $connections = require __DIR__.'/Cases/Graphs/ManyParts.php';
+        $connections = self::loadGraph('ManyParts');
 
         self::assertSame(<<<'TEXT'
             граф  вершины: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21
@@ -160,7 +160,7 @@ final class InstructionServiceTest extends AbstractTestCase
      * что остаётся у обоих, и в итоге остаются ровно те ветви, которые
      * нашёл алгоритм.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testCutsAreRealAndEndOnTheAlgorithmsBranches(array $connections): void
@@ -219,7 +219,7 @@ final class InstructionServiceTest extends AbstractTestCase
      * ровно одну вершину: ту точку сочленения, которую перед этим заперли.
      * Поля — отдельный разговор, у них своя проверка.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testOnlyTheLockedVertexIsTwinned(array $connections): void
@@ -256,7 +256,7 @@ final class InstructionServiceTest extends AbstractTestCase
      * полем, которому оно было нужно, — либо остаётся в контуре. Иначе
      * ребро пропало бы или раздвоилось лишний раз.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testFieldCutsShareEdgesHonestly(array $connections): void
@@ -319,7 +319,7 @@ final class InstructionServiceTest extends AbstractTestCase
      * У связки видна причина: её концы — ровно там, где остановился отмер
      * от точки склейки по обоим полям.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testTieEndsWhereMeasureStopped(array $connections): void
@@ -348,12 +348,12 @@ final class InstructionServiceTest extends AbstractTestCase
     }
 
     /**
-     * @return array<string, array{true[][]}>
+     * @return array<string, array{array<int, array<int, true>>}>
      */
     public static function getGraphs(): array
     {
         return [
-            'много кусков' => [require __DIR__.'/Cases/Graphs/ManyParts.php'],
+            'много кусков' => [self::loadGraph('ManyParts')],
             'дерево с циклом' => [self::getSmallTree()],
             'большой с перешейками' => [self::getBig2()],
             'семь на семь' => [self::getSevenBySeven()],
@@ -363,7 +363,7 @@ final class InstructionServiceTest extends AbstractTestCase
     }
 
     /**
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     private function build(array $connections): Instruction
     {
@@ -371,7 +371,7 @@ final class InstructionServiceTest extends AbstractTestCase
     }
 
     /**
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      *
      * @return array{Instruction, Trace}
      */
@@ -390,17 +390,25 @@ final class InstructionServiceTest extends AbstractTestCase
      */
     private function getAllSteps(Instruction $instruction): array
     {
-        $result = [];
-        $walk = static function (array $steps) use (&$walk, &$result): void {
-            foreach ($steps as $step) {
-                foreach ($step->children as $lane) {
-                    $walk($lane->steps);
-                }
+        return self::flattenSteps($instruction->steps);
+    }
 
-                $result[] = $step;
+    /**
+     * @param Step[] $steps
+     *
+     * @return list<Step>
+     */
+    private static function flattenSteps(array $steps): array
+    {
+        $result = [];
+
+        foreach ($steps as $step) {
+            foreach ($step->children as $lane) {
+                array_push($result, ...self::flattenSteps($lane->steps));
             }
-        };
-        $walk($instruction->steps);
+
+            $result[] = $step;
+        }
 
         return $result;
     }

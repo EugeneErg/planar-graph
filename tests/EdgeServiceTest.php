@@ -27,6 +27,8 @@ final class EdgeServiceTest extends AbstractTestCase
     }
 
     /**
+     * @param array<int, array<int, true>> $branch
+     *
      * @throws InvalidConnectionException
      * @throws InvalidVertexValueException
      * @throws Exception
@@ -42,6 +44,9 @@ final class EdgeServiceTest extends AbstractTestCase
     }
 
     /**
+     * @param array<int, array<int, true>> $branch
+     * @param int[] $expected
+     *
      * @throws InvalidConnectionException
      * @throws InvalidVertexValueException
      */
@@ -57,6 +62,9 @@ final class EdgeServiceTest extends AbstractTestCase
     }
 
     /**
+     * @param array<int, array<int, true>> $branch
+     * @param int[] $expected
+     *
      * @throws InvalidConnectionException
      * @throws InvalidVertexValueException
      */
@@ -71,6 +79,11 @@ final class EdgeServiceTest extends AbstractTestCase
     }
 
     /**
+     * @param array<int, array<int, true>> $branch
+     * @param int[] $path
+     * @param array<int, bool> $outerVertexes
+     * @param int[] $expected
+     *
      * @throws InvalidConnectionException
      * @throws InvalidVertexValueException
      */
@@ -91,6 +104,10 @@ final class EdgeServiceTest extends AbstractTestCase
         self::assertEquals($expected, $actual);
     }
 
+    /**
+     * @param int[] $path
+     * @param array<int, array<int, int>> $expected
+     */
     #[DataProvider('getPathToConnectionsData')]
     public function testPathToConnections(array $path, array $expected): void
     {
@@ -100,6 +117,10 @@ final class EdgeServiceTest extends AbstractTestCase
     }
 
     /**
+     * @param int[] $path
+     * @param array<int, array<int, true>> $branch
+     * @param array<int, array<int, int>> $expected
+     *
      * @throws InvalidConnectionException
      * @throws InvalidVertexValueException
      */
@@ -114,6 +135,10 @@ final class EdgeServiceTest extends AbstractTestCase
     }
 
     /**
+     * @param int[] $vertexes
+     * @param array<int, array<int, true>> $branch
+     * @param array<int, array<int, null>> $expected
+     *
      * @throws InvalidConnectionException
      * @throws InvalidVertexValueException
      */
@@ -127,6 +152,9 @@ final class EdgeServiceTest extends AbstractTestCase
         self::assertEquals($expected, $actual);
     }
 
+    /**
+     * @return list<array{array<int, array<int, true>>, TreeEdge}>
+     */
     public static function getSplitOnTreeEdgesData(): array
     {
         return [
@@ -162,6 +190,9 @@ final class EdgeServiceTest extends AbstractTestCase
         ];
     }
 
+    /**
+     * @return list<array{array<int, array<int, true>>, int, int, int[]}>
+     */
     public static function getFindShortEdgeData(): array
     {
         return [
@@ -180,6 +211,9 @@ final class EdgeServiceTest extends AbstractTestCase
         ];
     }
 
+    /**
+     * @return list<array{array<int, array<int, true>>, int, int, int[]}>
+     */
     public static function getFindShortPathData(): array
     {
         return [
@@ -198,6 +232,9 @@ final class EdgeServiceTest extends AbstractTestCase
         ];
     }
 
+    /**
+     * @return list<array{array<int, array<int, true>>, int[], array<int, bool>, int[]}>
+     */
     public static function getGetInnerVertexesData(): array
     {
         return [
@@ -210,6 +247,9 @@ final class EdgeServiceTest extends AbstractTestCase
         ];
     }
 
+    /**
+     * @return list<array{int[], array<int, array<int, int>>}>
+     */
     public static function getPathToConnectionsData(): array
     {
         return [
@@ -224,6 +264,9 @@ final class EdgeServiceTest extends AbstractTestCase
         ];
     }
 
+    /**
+     * @return list<array{int[], array<int, array<int, true>>, array<int, array<int, int>>}>
+     */
     public static function getPathToOuterConnectionData(): array
     {
         return [
@@ -239,6 +282,9 @@ final class EdgeServiceTest extends AbstractTestCase
         ];
     }
 
+    /**
+     * @return list<array{int[], array<int, array<int, true>>, array<int, array<int, null>>}>
+     */
     public static function getDisconnectVertexesData(): array
     {
         return [
@@ -269,6 +315,9 @@ final class EdgeServiceTest extends AbstractTestCase
         ];
     }
 
+    /**
+     * @return list<array{int, bool, int[]}>
+     */
     public static function getGetPartEdgeData(): array
     {
         return [

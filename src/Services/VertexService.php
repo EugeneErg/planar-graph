@@ -141,7 +141,7 @@ readonly class VertexService
             [$edgeA->vertexes, $edgeB->vertexes],
             [$vertex],
             [],
-            array_map(static fn (Edge $edge): array => $edge->vertexes, $produced),
+            array_values(array_map(static fn (Edge $edge): array => $edge->vertexes, $produced)),
         );
     }
 

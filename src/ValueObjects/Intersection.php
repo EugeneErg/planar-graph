@@ -4,24 +4,41 @@ declare(strict_types=1);
 
 namespace EugeneErg\Graphs\ValueObjects;
 
-final readonly class Intersection
+use LogicException;
+
+/**
+ * Кусок, висящий на запертом обходе. Сторона (внутри или снаружи)
+ * решается позже, один раз: до этого она `null`.
+ */
+final class Intersection
 {
-    public bool $isOuter;
+    private ?bool $isOuter = null;
 
     /**
      * @param int[] $vertexes
-     * @param bool[] $connections
-     * @param bool|null $isOuter
+     * @param array<int, bool> $connections
      */
-    public function __construct(public array $vertexes, public array $connections, ?bool $isOuter = null)
-    {
+    public function __construct(
+        public readonly array $vertexes,
+        public readonly array $connections,
+        ?bool $isOuter = null,
+    ) {
         if ($isOuter !== null) {
             $this->setIsOuter($isOuter);
         }
     }
 
+    public function isOuter(): ?bool
+    {
+        return $this->isOuter;
+    }
+
     public function setIsOuter(bool $isOuter): void
     {
-        $this->isOuter = $isOuter; /** @phpstan-ignore-line */
+        if ($this->isOuter !== null) {
+            throw new LogicException('Сторона куска уже решена.');
+        }
+
+        $this->isOuter = $isOuter;
     }
 }

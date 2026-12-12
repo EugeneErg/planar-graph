@@ -32,7 +32,7 @@ final class PlaceServiceTest extends AbstractTestCase
             self::assertCount($count, $points);
 
             foreach ($order as $number) {
-                $next = $points[$order[($number + 1) % $count]];
+                $next = $points[($number + 1) % $count];
                 $point = $points[$number];
 
                 self::assertGreaterThanOrEqual(

@@ -43,10 +43,15 @@ final readonly class Sides implements ActionInterface
 
     public function describe(): string
     {
-        $pieces = static fn (array $list): string => $list === []
-            ? '—'
-            : implode(', ', array_map(Format::vertexes(...), $list));
+        return 'стороны: внутри '.self::describePieces($this->inside)
+            .'; снаружи '.self::describePieces($this->outside);
+    }
 
-        return 'стороны: внутри '.$pieces($this->inside).'; снаружи '.$pieces($this->outside);
+    /**
+     * @param array<int, int[]> $pieces
+     */
+    private static function describePieces(array $pieces): string
+    {
+        return $pieces === [] ? '—' : implode(', ', array_map(Format::vertexes(...), $pieces));
     }
 }

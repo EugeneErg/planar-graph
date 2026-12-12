@@ -8,7 +8,7 @@ use EugeneErg\Graphs\ValueObjects\GraphInterface;
 
 final class Canvas
 {
-    /** @var int[] */
+    /** @var array<int, int> вершина => цвет */
     private array $pixels = [];
 
     public function __construct(public readonly GraphInterface $graph)

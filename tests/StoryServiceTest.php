@@ -38,7 +38,7 @@ final class StoryServiceTest extends AbstractTestCase
             [$trace, $frames] = $this->trace($connections);
 
             foreach ((new StoryService())->build($trace, $frames, $connections) as $scene) {
-                $shown[$scene->kind?->value ?? ''] = true;
+                $shown[$scene->kind->value ?? ''] = true;
             }
         }
 
@@ -63,12 +63,12 @@ final class StoryServiceTest extends AbstractTestCase
      */
     public function testStageThatDoesSomethingIsNeverSkipped(): void
     {
-        $connections = self::merge(false, self::getSmallTree(), self::getSimpleTriangle());
+        $connections = self::merge(self::getSmallTree(), self::getSimpleTriangle());
         [$trace, $frames] = $this->trace($connections);
         $shown = [];
 
         foreach ((new StoryService())->build($trace, $frames, $connections) as $scene) {
-            $shown[$scene->kind?->value ?? ''] = true;
+            $shown[$scene->kind->value ?? ''] = true;
         }
 
         foreach ($trace->getStages() as $stage) {
@@ -329,7 +329,7 @@ final class StoryServiceTest extends AbstractTestCase
      * Расслабление начинается с построенной раскладки, а не с клубка,
      * поэтому все его переходы плоские.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testRelaxationNeverCrosses(array $connections): void
@@ -360,7 +360,7 @@ final class StoryServiceTest extends AbstractTestCase
 
     public function testDisconnectedComponentsMoveApart(): void
     {
-        $connections = self::merge(false, self::getSimpleTriangle(), self::getRectangle());
+        $connections = self::merge(self::getSimpleTriangle(), self::getRectangle());
         [$trace, $frames] = $this->trace($connections);
         $scenes = (new StoryService())->build($trace, $frames, $connections);
         $scene = $this->findScene($scenes, StageKind::Components);
@@ -467,7 +467,7 @@ final class StoryServiceTest extends AbstractTestCase
      * чтобы односвязный граф стал двусвязным. Связка появляется на своей
      * склейке, рисуется пунктиром и больше не исчезает.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testNothingAppearsOutOfThinAir(array $connections): void
@@ -547,7 +547,7 @@ final class StoryServiceTest extends AbstractTestCase
      * Тогда последним места не хватит, и они лягут в начало координат поверх
      * чужих полей.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testEveryPieceHasAPlaceOfItsOwn(array $connections): void
@@ -591,7 +591,7 @@ final class StoryServiceTest extends AbstractTestCase
      * поэтому ещё не отрезанная копия, лежащая поверх оригинала, считается
      * с ним заодно.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testPiecesDoNotLieOnTopOfEachOther(array $connections): void
@@ -668,7 +668,7 @@ final class StoryServiceTest extends AbstractTestCase
      * У каждого несвязного куска свой стол: нарезка одного не лезет на другой,
      * и собираются они тоже врозь.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      * @param int[] $first
      * @param int[] $second
      */
@@ -701,7 +701,7 @@ final class StoryServiceTest extends AbstractTestCase
      * Рёбра разных несвязных кусков не пересекаются ни в одном кадре — в том
      * числе в клубке, где куски ещё лежат вперемешку.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      * @param int[] $first
      * @param int[] $second
      */
@@ -735,13 +735,13 @@ final class StoryServiceTest extends AbstractTestCase
     }
 
     /**
-     * @return array<string, array{true[][], int[], int[]}>
+     * @return array<string, array{array<int, array<int, true>>, int[], int[]}>
      */
     public static function getDisconnectedGraphs(): array
     {
         return [
             'дерево с циклом и треугольник' => [
-                self::merge(false, self::getSmallTree(), self::getSimpleTriangle()),
+                self::merge(self::getSmallTree(), self::getSimpleTriangle()),
                 range(0, 7),
                 range(8, 10),
             ],
@@ -755,7 +755,7 @@ final class StoryServiceTest extends AbstractTestCase
      * Обвести разом все точки, а потом разом всё разрезать — светофор, а
      * не действие.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testEveryRingIsFollowedByItsCut(array $connections): void
@@ -806,7 +806,7 @@ final class StoryServiceTest extends AbstractTestCase
      */
     public function testCuttingOneComponentKeepsTheOtherWhole(): void
     {
-        $connections = self::merge(false, self::getSmallTree(), self::getSimpleTriangle());
+        $connections = self::merge(self::getSmallTree(), self::getSimpleTriangle());
         [$trace, $frames] = $this->trace($connections);
         $scenes = (new StoryService())->build($trace, $frames, $connections);
         $scene = $this->findScene($scenes, StageKind::Branches);
@@ -822,7 +822,7 @@ final class StoryServiceTest extends AbstractTestCase
     }
 
     /**
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testEverySceneKeepsEdgesAttachedToVertexes(array $connections): void
@@ -853,7 +853,7 @@ final class StoryServiceTest extends AbstractTestCase
      * уже лежат, готово вместе с тем, кто уложил последнюю. Показывать их разом
      * нельзя: непонятно, что откуда взялось.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testLayoutGrowsByOneFieldAtATime(array $connections): void
@@ -882,7 +882,7 @@ final class StoryServiceTest extends AbstractTestCase
      * Разом отпустить все нельзя — глаз не успевает за тем, как полграфа
      * разлетается в стороны.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testPartsAreCutOneAtATime(array $connections): void
@@ -914,7 +914,7 @@ final class StoryServiceTest extends AbstractTestCase
      * в самом графе, — иначе построение начинается посреди пустоты, например
      * с перемычки, оба конца которой попали на внешнюю грань.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testLayoutGrowsPieceByPiece(array $connections): void
@@ -976,7 +976,7 @@ final class StoryServiceTest extends AbstractTestCase
      * островком. А вот обогнать того, кто готов раньше и уже держится за
      * уложенное, нельзя.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testFieldsAreBuiltInTheOrderTheAlgorithmLaidThem(array $connections): void
@@ -1004,7 +1004,7 @@ final class StoryServiceTest extends AbstractTestCase
             $faces = array_filter($pieces, static fn (array $item): bool => count($item['vertexes']) > 2);
             $first = reset($pieces);
 
-            if ($faces !== [] && $first !== false) {
+            if ($faces !== []) {
                 self::assertGreaterThan(
                     2,
                     count($first['vertexes']),
@@ -1068,7 +1068,7 @@ final class StoryServiceTest extends AbstractTestCase
      * закрашивается. Иначе видно только, что точки меняют цвет, а кто кого
      * закрасил — нет.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testPaintCrawlsAlongEdges(array $connections): void
@@ -1099,7 +1099,7 @@ final class StoryServiceTest extends AbstractTestCase
     }
 
     /**
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     private static function countParts(array $connections): int
     {
@@ -1164,23 +1164,23 @@ final class StoryServiceTest extends AbstractTestCase
     }
 
     /**
-     * @return array<string, array{true[][]}>
+     * @return array<string, array{array<int, array<int, true>>}>
      */
     public static function getGraphs(): array
     {
         return [
             'треугольник' => [self::getSimpleTriangle()],
             'дерево с циклом' => [self::getSmallTree()],
-            'два куска' => [self::merge(false, self::getSimpleTriangle(), self::getRectangle())],
+            'два куска' => [self::merge(self::getSimpleTriangle(), self::getRectangle())],
             'большой граф' => [self::getBig1()],
             'большой с перешейками' => [self::getBig2()],
         ];
     }
 
     /**
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      *
-     * @return array{Trace, Point2D[][], true[][]}
+     * @return array{Trace, array<int, array<int, Point2D>>, array<int, array<int, true>>}
      */
     private function trace(array $connections): array
     {
@@ -1270,7 +1270,7 @@ final class StoryServiceTest extends AbstractTestCase
     }
 
     /**
-     * @return Point2D[] вершина => её место в кадре
+     * @return array<int, Point2D> вершина => её место в кадре
      */
     /**
      * Собирают в укладку, а не в разметку.
@@ -1281,7 +1281,7 @@ final class StoryServiceTest extends AbstractTestCase
      * границу — не то что порядок, сами поля неразличимы, и кажется, что
      * укладка строится не в том порядке. Собирать надо в первую невырожденную.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testLayoutIsBuiltIntoARealDrawing(array $connections): void
@@ -1317,7 +1317,7 @@ final class StoryServiceTest extends AbstractTestCase
     /**
      * Насколько близко сходятся две разные вершины.
      *
-     * @param Point2D[] $points
+     * @param array<int, Point2D> $points
      */
     private static function nearest(array $points): float
     {
@@ -1334,6 +1334,9 @@ final class StoryServiceTest extends AbstractTestCase
         return $result;
     }
 
+    /**
+     * @return array<int, Point2D> вершина => точка
+     */
     private function pointsOf(Scene $scene): array
     {
         $result = [];

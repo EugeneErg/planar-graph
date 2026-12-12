@@ -38,10 +38,10 @@ final readonly class Table
     private const float AROUND_RING = 1.2;
 
     /**
-     * @param Point2D[] $home домашнее место каждой вершины стола: посчитано
+     * @param array<int, Point2D> $home домашнее место каждой вершины стола: посчитано
      *                        раз и навсегда, поэтому на месте вынутого куска
      *                        остаётся дыра, а остальные стоят как стояли
-     * @param Point2D[] $slots места вокруг: куда уезжает вырезанное
+     * @param array<int, Point2D> $slots места вокруг: куда уезжает вырезанное
      * @param float $radius домашний круг
      * @param float $ring внешний круг
      * @param Point2D $shift насколько подвинуть готовую укладку, чтобы она

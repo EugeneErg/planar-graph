@@ -45,7 +45,7 @@ final readonly class CoordinateService
     }
 
     /**
-     * @return Point2D[]
+     * @return array<int, Point2D>
      */
     public function getCoordinates(
         Topology $topology,
@@ -100,7 +100,7 @@ final readonly class CoordinateService
      *
      * @param int[] $vertexes
      *
-     * @return Point2D[]
+     * @return array<int, Point2D>
      */
     public function getTangledCoordinates(array $vertexes, float $radius, ?Point2D $center = null): array
     {
@@ -118,9 +118,9 @@ final readonly class CoordinateService
      * они уже на расслаблении.
      *
      * @param Edge[] $edges внутренние грани
-     * @param Point2D[] $coordinates
+     * @param array<int, Point2D> $coordinates
      *
-     * @return Point2D[]
+     * @return array<int, Point2D>
      */
     public function getBarycentricCoordinates(Edge $outerEdge, array $edges, array $coordinates): array
     {
@@ -165,9 +165,9 @@ final readonly class CoordinateService
      * Итоговая расслабленная укладка.
      *
      * @param Edge[] $edges внутренние грани
-     * @param Point2D[] $coordinates
+     * @param array<int, Point2D> $coordinates
      *
-     * @return Point2D[]
+     * @return array<int, Point2D>
      */
     public function relaxCoordinates(Edge $outerEdge, array $edges, array $coordinates): array
     {
@@ -181,9 +181,9 @@ final readonly class CoordinateService
      * Нужны для анимации: каждый элемент — кадр.
      *
      * @param Edge[] $edges внутренние грани
-     * @param Point2D[] $coordinates
+     * @param array<int, Point2D> $coordinates
      *
-     * @return Point2D[][]
+     * @return array<int, array<int, Point2D>>
      */
     public function relaxSteps(Edge $outerEdge, array $edges, array $coordinates): array
     {
@@ -205,9 +205,9 @@ final readonly class CoordinateService
      * никуда не шагнул, шаг делится пополам.
      *
      * @param Edge[] $edges внутренние грани
-     * @param Point2D[] $coordinates
+     * @param array<int, Point2D> $coordinates
      *
-     * @return Point2D[][]
+     * @return array<int, array<int, Point2D>>
      */
     private function evenSteps(Edge $outerEdge, array $edges, array $coordinates): array
     {
@@ -296,7 +296,7 @@ final readonly class CoordinateService
      * этой: пока шагает одна, у остальных меняются только расстояния до неё
      * и до её рёбер.
      *
-     * @param Point2D[] $coordinates
+     * @param array<int, Point2D> $coordinates
      * @param array<int, array{int, int}> $lines
      * @param array<int, int[]> $incident
      */
@@ -384,13 +384,21 @@ final readonly class CoordinateService
      */
     private function hasProgress(array $now, array $before): bool
     {
-        $sum = static fn (array $clearances): float => array_sum(array_map(
+        return ($now[0] ?? .0) > ($before[0] ?? .0) + 10 * $this->accuracy
+            || self::getLogSum($now) > self::getLogSum($before) + 1e-2;
+    }
+
+    /**
+     * Сумма логарифмов просветов: тесная вершина весит больше просторной.
+     *
+     * @param float[] $clearances
+     */
+    private static function getLogSum(array $clearances): float
+    {
+        return array_sum(array_map(
             static fn (float $clearance): float => log(max($clearance, 1e-9)),
             $clearances,
         ));
-
-        return ($now[0] ?? .0) > ($before[0] ?? .0) + 10 * $this->accuracy
-            || $sum($now) > $sum($before) + 1e-2;
     }
 
     /**
@@ -429,11 +437,7 @@ final readonly class CoordinateService
             return -1;
         }
 
-        $sum = static fn (array $clearances): float => array_sum(array_map(
-            static fn (float $clearance): float => log(max($clearance, 1e-9)),
-            $clearances,
-        ));
-        $difference = $sum($a) - $sum($b);
+        $difference = self::getLogSum($a) - self::getLogSum($b);
 
         return abs($difference) < 1e-4 ? 0 : ($difference > 0 ? 1 : -1);
     }
@@ -443,7 +447,7 @@ final readonly class CoordinateService
      * вершина через ребро пройти не может, не задев его своими рёбрами.
      *
      * @param int[] $neighbours
-     * @param Point2D[] $coordinates
+     * @param array<int, Point2D> $coordinates
      * @param array<int, array{int, int}> $edges
      */
     private function isFreeMove(int $vertex, Point2D $target, array $neighbours, array $coordinates, array $edges): bool
@@ -495,7 +499,7 @@ final readonly class CoordinateService
      * улучшил картинку, выбрасывается как ничего не давший. Поэтому
      * укладки сравниваются по всем просветам сразу (`compareScores`).
      *
-     * @param Point2D[] $coordinates
+     * @param array<int, Point2D> $coordinates
      * @param array<int, array{int, int}> $edges
      *
      * @return float[]
@@ -531,7 +535,7 @@ final readonly class CoordinateService
     /**
      * Длина ребра, при которой вершины равномерно заполняют внешнюю грань.
      *
-     * @param Point2D[] $coordinates
+     * @param array<int, Point2D> $coordinates
      */
     private function getIdealLength(Edge $outerEdge, array $coordinates): float
     {
@@ -574,7 +578,7 @@ final readonly class CoordinateService
     /**
      * @param int[] $vertexes
      *
-     * @return Point2D[]
+     * @return array<int, Point2D>
      */
     private function getCircle(array $vertexes, float $radius, ?Point2D $center = null, ?Angle $startAngle = null): array
     {
@@ -609,7 +613,7 @@ final readonly class CoordinateService
         return new Point2D($center->x + $distance * $angle->sin(), $center->y + $distance * -$angle->cos());
     }
 
-    /** @return float[] */
+    /** @return array<int, float> вершина => положение на дуге от 0 до 1 */
     public function getIndexes(Arc $arc): array
     {
         $result = [];
@@ -618,8 +622,10 @@ final readonly class CoordinateService
         foreach ($arc->vertexes as $num1 => $vertexes) {
             $total = count($vertexes) * $count;
             $prevCount = $num1 * count($vertexes);
+            $num2 = -1;
 
-            foreach ($vertexes as $num2 => $vertex) {
+            foreach ($vertexes as $vertex) {
+                $num2++;
                 // Единственная точка дуги не с чем распределять — ставим её посередине.
                 $result[$vertex] = $total > 1 ? (float) ($num2 + $prevCount) / ($total - 1) : 0.5;
             }
@@ -629,7 +635,7 @@ final readonly class CoordinateService
     }
 
     /**
-     * @param Point2D[] $coordinates
+     * @param array<int, Point2D> $coordinates
      */
     private function getGravityCenter(GravityInterface $gravity, array $coordinates): Point2D
     {

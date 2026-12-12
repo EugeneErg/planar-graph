@@ -22,7 +22,7 @@ final class RenderServiceTest extends AbstractTestCase
      * Ничего не появляется из ниоткуда: и шары, и палки — те же во всех
      * кадрах. Раздвоенное до разреза лежит поверх того, от чего раздвоится.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testNothingAppearsOutOfThinAir(array $connections): void
@@ -48,29 +48,33 @@ final class RenderServiceTest extends AbstractTestCase
      * Вопрос не остаётся без ответа: к концу ничего не заперто и не залито
      * краской вопроса.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testEveryQuestionIsAnswered(array $connections): void
     {
         $scenes = $this->render($connections);
+        $last = end($scenes);
+        self::assertNotFalse($last, 'Кадров нет.');
 
-        self::assertSame([], end($scenes)->blocked);
+        self::assertSame([], $last->blocked);
     }
 
     /**
      * Граф собран: в последнем кадре все копии каждой вершины лежат в одной
      * точке — там, где её поставило расслабление.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testEveryCopyEndsInTheDrawing(array $connections): void
     {
         $scenes = $this->render($connections);
+        $last = end($scenes);
+        self::assertNotFalse($last, 'Кадров нет.');
         $points = [];
 
-        foreach (end($scenes)->vertexes as $key => $point) {
+        foreach ($last->vertexes as $key => $point) {
             $points[Scene::vertexOf($key)][] = $point;
         }
 
@@ -83,19 +87,19 @@ final class RenderServiceTest extends AbstractTestCase
     }
 
     /**
-     * @return array<string, array{true[][]}>
+     * @return array<string, array{array<int, array<int, true>>}>
      */
     public static function getGraphs(): array
     {
         return [
-            'много кусков' => [require __DIR__.'/Cases/Graphs/ManyParts.php'],
-            'колёса' => [require __DIR__.'/Cases/Graphs/SevenFields.php'],
-            'разбор отрезанного' => [require __DIR__.'/Cases/Graphs/Nested.php'],
+            'много кусков' => [self::loadGraph('ManyParts')],
+            'колёса' => [self::loadGraph('SevenFields')],
+            'разбор отрезанного' => [self::loadGraph('Nested')],
         ];
     }
 
     /**
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      *
      * @return Scene[]
      */

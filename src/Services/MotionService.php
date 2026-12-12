@@ -24,8 +24,8 @@ final readonly class MotionService
     /**
      * Остаётся ли рисунок плоским всё время перехода между двумя состояниями.
      *
-     * @param Point2D[] $from
-     * @param Point2D[] $to
+     * @param array<int, Point2D> $from
+     * @param array<int, Point2D> $to
      * @param array<int, array{int, int}> $edges
      */
     public function isTransitionPlanar(array $from, array $to, array $edges): bool
@@ -79,8 +79,9 @@ final readonly class MotionService
      *
      * @return array{float, float, float, float}
      */
-    private function getSweptBox(Point2D ...$points): array
+    private function getSweptBox(Point2D $first, Point2D ...$rest): array
     {
+        $points = [$first, ...$rest];
         $xs = array_map(static fn (Point2D $point): float => $point->x, $points);
         $ys = array_map(static fn (Point2D $point): float => $point->y, $points);
 
@@ -105,8 +106,8 @@ final readonly class MotionService
      * Ноль означает, что двигаться нельзя вовсе: исходное состояние плоское,
      * поэтому достаточно малый шаг всегда безопасен, но перебор долей ограничен.
      *
-     * @param Point2D[] $from
-     * @param Point2D[] $to
+     * @param array<int, Point2D> $from
+     * @param array<int, Point2D> $to
      * @param array<int, array{int, int}> $edges
      */
     public function getSafeRatio(array $from, array $to, array $edges, int $divisions = 6): float
@@ -125,10 +126,10 @@ final readonly class MotionService
     /**
      * Промежуточное состояние: каждая вершина проехала свою долю пути.
      *
-     * @param Point2D[] $from
-     * @param Point2D[] $to
+     * @param array<int, Point2D> $from
+     * @param array<int, Point2D> $to
      *
-     * @return Point2D[]
+     * @return array<int, Point2D>
      */
     public function interpolate(array $from, array $to, float $ratio): array
     {
@@ -152,10 +153,10 @@ final readonly class MotionService
      * Поэтому в спокойных местах кадров остаётся мало, а там, где вершины
      * расходятся тесно, — столько, сколько нужно.
      *
-     * @param Point2D[][] $frames
+     * @param array<int, array<int, Point2D>> $frames
      * @param array<int, array{int, int}> $edges
      *
-     * @return Point2D[][]
+     * @return array<int, array<int, Point2D>>
      */
     public function thin(array $frames, array $edges, int $maxFrames): array
     {

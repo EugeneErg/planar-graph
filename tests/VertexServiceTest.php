@@ -23,7 +23,7 @@ final class VertexServiceTest extends AbstractTestCase
 {
     /**
      * @param Edge[][] $edgeList грани по ветвям
-     * @param int[][] $treeConnections связь ветвей: ветвь => [ветвь => точка сочленения]
+     * @param array<int, array<int, int>> $treeConnections связь ветвей: ветвь => [ветвь => точка сочленения]
      * @param int[][] $original рёбра исходного графа
      */
     #[DataProvider('getMergeTreeData')]
@@ -64,7 +64,7 @@ final class VertexServiceTest extends AbstractTestCase
      * Ветви связываются новыми рёбрами — иначе двусвязным граф бы не стал.
      *
      * @param Edge[][] $edgeList
-     * @param int[][] $treeConnections
+     * @param array<int, array<int, int>> $treeConnections
      * @param int[][] $original
      */
     #[DataProvider('getMergeTreeData')]
@@ -141,7 +141,7 @@ final class VertexServiceTest extends AbstractTestCase
 
     /**
      * @param Edge[][] $edgeList
-     * @param int[][] $treeConnections
+     * @param array<int, array<int, int>> $treeConnections
      *
      * @return Edge[]
      */
@@ -157,7 +157,7 @@ final class VertexServiceTest extends AbstractTestCase
     /**
      * Двусвязен ли граф: нет вершины, удаление которой его разрывает.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     private static function isBiconnected(array $connections): bool
     {

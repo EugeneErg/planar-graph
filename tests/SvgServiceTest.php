@@ -151,7 +151,10 @@ final class SvgServiceTest extends AbstractTestCase
 
         foreach (['0', '1', '2', '3'] as $vertex) {
             $transform = $this->first($document, sprintf('//svg:g[svg:text="%s"]/@transform', $vertex));
-            preg_match('/translate\(([-\d.]+),([-\d.]+)\)/', $transform, $matches);
+            if (preg_match('/translate\(([-\d.]+),([-\d.]+)\)/', $transform, $matches) !== 1) {
+                self::fail('У вершины '.$vertex.' нет сдвига: '.$transform);
+            }
+
             $points[] = new Point2D((float) $matches[1], (float) $matches[2]);
         }
 
@@ -184,7 +187,10 @@ final class SvgServiceTest extends AbstractTestCase
 
         foreach (['0', '1', '2', '3'] as $vertex) {
             $transform = $this->first($document, sprintf('//svg:g[svg:text="%s"]/@transform', $vertex));
-            preg_match('/translate\(([-\d.]+),([-\d.]+)\)/', $transform, $matches);
+            if (preg_match('/translate\(([-\d.]+),([-\d.]+)\)/', $transform, $matches) !== 1) {
+                self::fail('У вершины '.$vertex.' нет сдвига: '.$transform);
+            }
+
             $points[$vertex] = new Point2D((float) $matches[1], (float) $matches[2]);
         }
 
@@ -364,7 +370,7 @@ final class SvgServiceTest extends AbstractTestCase
     }
 
     /**
-     * @param Point2D[] $coordinates
+     * @param array<int, Point2D> $coordinates
      */
     private function scene(array $coordinates): Scene
     {
@@ -382,7 +388,7 @@ final class SvgServiceTest extends AbstractTestCase
     }
 
     /**
-     * @param Point2D[] $coordinates
+     * @param array<int, Point2D> $coordinates
      *
      * @return array<string, Point2D>
      */
@@ -398,7 +404,7 @@ final class SvgServiceTest extends AbstractTestCase
     }
 
     /**
-     * @return Point2D[]
+     * @return array<int, Point2D>
      */
     private function square(float $size = 100.0): array
     {
@@ -411,7 +417,7 @@ final class SvgServiceTest extends AbstractTestCase
     }
 
     /**
-     * @return true[][]
+     * @return array<int, array<int, true>>
      */
     private function squareConnections(): array
     {
@@ -458,7 +464,10 @@ final class SvgServiceTest extends AbstractTestCase
 
     private function nodeCount(DOMDocument $document, string $path): int
     {
-        return $this->xpath($document)->query($path)?->length ?? 0;
+        $nodes = $this->xpath($document)->query($path);
+        self::assertNotFalse($nodes, 'Неверное выражение XPath: '.$path);
+
+        return $nodes->length;
     }
 
     private function first(DOMDocument $document, string $path): string

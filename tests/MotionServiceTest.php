@@ -150,7 +150,7 @@ final class MotionServiceTest extends AbstractTestCase
      * Сквозная гарантия: всё, что попадает в картинку, проигрывается
      * без единого пересечения.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testEveryShownTransitionIsPlanar(array $connections): void
@@ -169,7 +169,7 @@ final class MotionServiceTest extends AbstractTestCase
     }
 
     /**
-     * @return array<string, array{true[][]}>
+     * @return array<string, array{array<int, array<int, true>>}>
      */
     public static function getGraphs(): array
     {
@@ -182,7 +182,7 @@ final class MotionServiceTest extends AbstractTestCase
     }
 
     /**
-     * @param Point2D[][] $frames
+     * @param array<int, array<int, Point2D>> $frames
      * @param array<int, array{int, int}> $edges
      */
     private function everyTransitionIsPlanar(array $frames, array $edges): bool

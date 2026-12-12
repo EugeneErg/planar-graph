@@ -105,7 +105,7 @@ final readonly class StoryService
     }
 
     /**
-     * @param Point2D[][] $frames кадры укладки: клубок, начальная раскладка, расслабление
+     * @param array<int, array<int, Point2D>> $frames кадры укладки: клубок, начальная раскладка, расслабление
      * @param array<int, array<int, mixed>> $connections
      * @param ?Script $script рассказать не всю инструкцию, а эту: так
      *                        смотрят один этап отдельно от остальных
@@ -292,10 +292,10 @@ final readonly class StoryService
      *        обходы до действия и после: раскладка меняется вместе с действием
      * @param array{array<int, true>, array<int, true>} $aside вынесенное наружу
      *        до действия и после
-     * @param Point2D[] $tangled
+     * @param array<int, Point2D> $tangled
      * @param array<int, Table> $tables
-     * @param Point2D[] $building
-     * @param Point2D[][] $moving
+     * @param array<int, Point2D> $building
+     * @param array<int, array<int, Point2D>> $moving
      * @param array<int, array{int, int}> $edges
      * @param int $frame кадр укладки, в который собирают
      * @param array<int, int[]> $where шар => столы, на которых он побывал
@@ -772,7 +772,7 @@ final readonly class StoryService
      * того куска, из которого их вырежут. Уже разрезанные не рисуются: их
      * экземпляры достались частям.
      *
-     * @param Point2D[] $tangled
+     * @param array<int, Point2D> $tangled
      * @param array<int, Table> $tables
      * @param array<int, int[]> $locked запертые обходы по столам: каждый
      *                                   уходит в середину своего стола
@@ -1042,9 +1042,9 @@ final readonly class StoryService
      * не перемешались, а поворот — из стола: он посчитан раз по всем его
      * вершинам, иначе весь остаток проворачивался бы после каждого разреза.
      *
-     * @param Point2D[] $tangled
+     * @param array<int, Point2D> $tangled
      *
-     * @return Point2D[]
+     * @return array<int, Point2D>
      */
     private function getHomePoints(Piece $piece, array $tangled, ?Table $table): array
     {
@@ -1069,10 +1069,10 @@ final readonly class StoryService
      * у целого графа. Если взять общий, оба куска уедут в одно место, а их
      * поля останутся лежать вокруг чужих столов.
      *
-     * @param Point2D[] $frame
+     * @param array<int, Point2D> $frame
      * @param array<int, Table> $tables
      *
-     * @return Point2D[]
+     * @return array<int, Point2D>
      */
     private function getShifted(array $frame, CutPlan $plan, array $tables): array
     {
@@ -1104,8 +1104,8 @@ final readonly class StoryService
      * центрального и радиус кольца подбирается по ним. И только потом столы
      * ставятся на места.
      *
-     * @param Point2D[] $tangled
-     * @param Point2D[][] $layouts укладки: собранная, потом расслабление
+     * @param array<int, Point2D> $tangled
+     * @param array<int, array<int, Point2D>> $layouts укладки: собранная, потом расслабление
      *
      * @return array<int, Table>
      */
@@ -1137,8 +1137,8 @@ final readonly class StoryService
     /**
      * Сколько места надо одному столу.
      *
-     * @param Point2D[] $tangled
-     * @param Point2D[][] $layouts
+     * @param array<int, Point2D> $tangled
+     * @param array<int, array<int, Point2D>> $layouts
      */
     private function getTableSize(CutPlan $plan, int $table, array $tangled, array $layouts, float $spacing): TableSize
     {
@@ -1188,7 +1188,7 @@ final readonly class StoryService
     /**
      * Один стол на своём месте.
      *
-     * @param Point2D[] $tangled
+     * @param array<int, Point2D> $tangled
      */
     private function getTable(CutPlan $plan, int $table, TableSize $size, array $tangled, Point2D $point): Table
     {
@@ -1226,6 +1226,10 @@ final readonly class StoryService
      */
     private function getRingCenters(array $sizes, Point2D $center, float $spacing): array
     {
+        if ($sizes === []) {
+            return [];
+        }
+
         $middle = max(array_keys($sizes));
         $around = array_diff_key($sizes, [$middle => true]);
         $radii = [];
@@ -1506,7 +1510,7 @@ final readonly class StoryService
      *
      * @param Places $places
      * @param int[] $built куски, которые уже уложены
-     * @param Point2D[] $building
+     * @param array<int, Point2D> $building
      * @param array<string, int> $groups
      */
     private function getBuildScene(CutPlan $plan, Places $places, StageKind $kind, array $built, array $building, array $groups): Scene
@@ -1621,7 +1625,7 @@ final readonly class StoryService
      * Копии к этому времени уже съехались на свои вершины, поэтому здесь они
      * просто едут вместе с ними — и ничто не исчезает.
      *
-     * @param Point2D[][] $frames
+     * @param array<int, array<int, Point2D>> $frames
      * @param array<int, array{int, int}> $edges
      *
      * @return Scene[]
@@ -1661,7 +1665,7 @@ final readonly class StoryService
     /**
      * Все экземпляры на местах своих вершин: разрезанное собрано обратно.
      *
-     * @param Point2D[] $frame
+     * @param array<int, Point2D> $frame
      */
     private function getMergedPlaces(Places $places, array $frame): Places
     {
@@ -1682,7 +1686,7 @@ final readonly class StoryService
      * Насколько далеко друг от друга стоят вершины: по нему считаются
      * размеры разъехавшихся кусков.
      *
-     * @param Point2D[] $points
+     * @param array<int, Point2D> $points
      */
     private function getSpacing(array $points): float
     {

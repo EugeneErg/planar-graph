@@ -12,8 +12,11 @@ use PHPUnit\Framework\Attributes\DataProvider;
 final class ArticulationVertexesAggregateTest extends AbstractTestCase
 {
     /**
-     * @throws InvalidConnectionException
-     * @throws InvalidVertexValueException
+     *  @throws InvalidConnectionException
+     *  @throws InvalidVertexValueException
+     *
+     * @param array<int, array<int, true>> $connections
+     * @param int[] $expected
      */
     #[DataProvider('getArticulationVertexesSuccessData')]
     public function testGetArticulationVertexesSuccess(array $connections, array $expected): void
@@ -26,6 +29,9 @@ final class ArticulationVertexesAggregateTest extends AbstractTestCase
         self::assertEquals($expected, $actual);
     }
 
+    /**
+     * @return array<string, array{array<int, array<int, true>>, int[]}>
+     */
     public static function getArticulationVertexesSuccessData(): array
     {
         return [
