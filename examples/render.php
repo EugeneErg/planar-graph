@@ -28,6 +28,4 @@ if (! is_file($file)) {
 /** @var array<int, array<int, true>> $connections */
 $connections = require $file;
 
-$planarService = (new PlanarServiceFactory())->create();
-
-echo $planarService->connectionsToSvg($connections, new SliceAggregate(new ZeroSlice()));
+echo (new PlanarServiceFactory())->animation()->connectionsToSvg($connections, new SliceAggregate(new ZeroSlice()));

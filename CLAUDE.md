@@ -49,13 +49,14 @@ php-cs-fixer. Внешних зависимостей в рантайме нет
 | исполнение инструкции | `CutPlan` |
 | хореография рассказа | `StoryService` |
 | отрисовка и анимация | `SvgService` |
-| весь конвейер целиком | `PlanarService` |
+| построение укладки: координаты и кадры | `PlanarService` |
+| весь конвейер до картинки | `PlanarAnimationService` = `PlanarService` + `StoryService` + `SvgService` |
 | сборка сервисов | `PlanarServiceFactory` |
 | выбор варианта укладки | `SliceAggregate`, `SliceInterface` и его реализации |
 
 ## Ключевой поток
 
-`PlanarService::connectionsToSvg`:
+`PlanarAnimationService::connectionsToSvg` (кадры берёт у `PlanarService`):
 связи → `GraphService::createFromConnections` → связные куски →
 `TreeService` (двусвязные ветви) → `EdgeService` (грани ветви) →
 `VertexService::mergeTree` (склейка) → внешняя грань → `ArcService::createArcs` →

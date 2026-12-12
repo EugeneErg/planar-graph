@@ -79,8 +79,9 @@ php examples/render.php Big1 > big1.svg
 ## Как пользоваться
 
 ```php
-$planarService = (new PlanarServiceFactory())->create();
-$svg = $planarService->connectionsToSvg($connections, new SliceAggregate(new ZeroSlice()));
+$factory = new PlanarServiceFactory();
+$svg = $factory->animation()->connectionsToSvg($connections, new SliceAggregate(new ZeroSlice()));
+$points = $factory->create()->connectionsToCoordinates($connections, new SliceAggregate(new ZeroSlice()));
 ```
 
 `$connections` — симметричная матрица смежности `[вершина => [вершина => true]]`.
@@ -90,8 +91,9 @@ $svg = $planarService->connectionsToSvg($connections, new SliceAggregate(new Zer
 Если граф непланарный, бросается `NotPlanarGraphException`; если вход
 неверен (направленная связь, петля, не-число вместо вершины) —
 `InvalidConnectionException` или `InvalidVertexValueException`.
-Рядом есть `connectionsToCoordinates()` — итоговые координаты вершин,
-и `connectionsToFrames()` — все кадры укладки, если рисовать хочется самому.
+Без картинки — `PlanarService` из `create()`: `connectionsToCoordinates()`
+отдаёт итоговые координаты вершин, `connectionsToFrames()` — все кадры
+укладки, если рисовать хочется самому.
 
 Срез (`SliceInterface`) выбирает, какая из возможных укладок строится:
 `ZeroSlice` берёт первый вариант на каждой развилке, `RandomSlice` — случайный,

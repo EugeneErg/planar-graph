@@ -20,7 +20,9 @@ use EugeneErg\Graphs\ValueObjects\TreeEdge;
 use Exception;
 
 /**
- * Собирает плоскую укладку графа: от списка связей до готовой картинки.
+ * Собирает плоскую укладку графа: от списка связей до координат вершин
+ * и всех промежуточных кадров. Картинку из них рисует
+ * `PlanarAnimationService`; здесь ни рассказа, ни SVG нет.
  *
  * Граф разбивается на связные куски, каждый кусок — на двусвязные ветви,
  * ветви — на грани. Грани склеиваются в единую плоскую укладку, по ней
@@ -39,29 +41,8 @@ readonly class PlanarService
         private ArcService $arcService,
         private CoordinateService $coordinateService,
         private RelaxationInterface $relaxation,
-        private SvgService $svgService,
-        private StoryService $storyService,
         private GeometryService $geometry,
     ) {
-    }
-
-    /**
-     * Анимированная картинка: клубок вершин на окружности распутывается
-     * в плоскую укладку и расходится до читаемого вида.
-     *
-     * @param array<int, array<int, true>> $connections
-     *
-     * @throws InvalidConnectionException
-     * @throws InvalidVertexValueException
-     * @throws NotPlanarGraphException
-     * @throws Exception
-     */
-    public function connectionsToSvg(array $connections, SliceAggregate $sliceAggregate, float $radius = 100.0): string
-    {
-        $trace = new Trace();
-        $frames = $this->connectionsToFrames($connections, $sliceAggregate, $radius, $trace);
-
-        return $this->svgService->animate($this->storyService->build($trace, $frames, $connections));
     }
 
     /**
