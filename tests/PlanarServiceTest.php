@@ -8,6 +8,7 @@ use DOMDocument;
 use EugeneErg\Graphs\Aggregates\SliceAggregate;
 use EugeneErg\Graphs\Exceptions\InvalidConnectionException;
 use EugeneErg\Graphs\Exceptions\InvalidVertexValueException;
+use EugeneErg\Graphs\Exceptions\NotPlanarGraphException;
 use EugeneErg\Graphs\ValueObjects\Point2D;
 use EugeneErg\Graphs\ValueObjects\ZeroSlice;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -148,6 +149,52 @@ final class PlanarServiceTest extends AbstractTestCase
     }
 
     /**
+     * Непланарный граф — ошибка входных данных. Раньше поиск пути в
+     * EdgeService не отмечал пройденные вершины и, не найдя пути, гонял
+     * обход в ширину по кругу, пока не кончалась память.
+     *
+     * @param true[][] $connections
+     */
+    #[DataProvider('getNonPlanarGraphs')]
+    public function testNonPlanarGraphIsRejected(array $connections): void
+    {
+        $this->expectException(NotPlanarGraphException::class);
+
+        $this->layout($connections);
+    }
+
+    public function testNonPlanarGraphIsRejectedBeforeDrawing(): void
+    {
+        $this->expectException(NotPlanarGraphException::class);
+
+        $this->getPlanarService()->connectionsToSvg(self::getK5(), new SliceAggregate(new ZeroSlice()));
+    }
+
+    /**
+     * @return array<string, array{true[][]}>
+     */
+    public static function getNonPlanarGraphs(): array
+    {
+        return [
+            'K5' => [self::getK5()],
+            'K3,3' => [self::getK33()],
+            'граф Петерсена' => [self::edgesToConnections([
+                [0, 1], [1, 2], [2, 3], [3, 4], [4, 0],
+                [0, 5], [1, 6], [2, 7], [3, 8], [4, 9],
+                [5, 7], [7, 9], [9, 6], [6, 8], [8, 5],
+            ])],
+            // Подразбиение K3,3: каждое ребро разбито на два.
+            'подразбиение K3,3' => [self::edgesToConnections(array_merge(...array_map(
+                static fn (array $edge, int $index): array => [[$edge[0], 6 + $index], [6 + $index, $edge[1]]],
+                self::getK33Edges(),
+                array_keys(self::getK33Edges()),
+            )))],
+            // Непланарный кусок рядом с плоским: отказ не зависит от соседей.
+            'K5 рядом с треугольником' => [self::merge(false, self::getSimpleTriangle(), self::getK5())],
+        ];
+    }
+
+    /**
      * @return array<string, array{true[][]}>
      */
     public static function getGraphs(): array
@@ -196,5 +243,64 @@ final class PlanarServiceTest extends AbstractTestCase
     private function frames(array $connections): array
     {
         return $this->getPlanarService()->connectionsToFrames($connections, new SliceAggregate(new ZeroSlice()));
+    }
+
+    /**
+     * @return true[][]
+     */
+    private static function getK5(): array
+    {
+        $edges = [];
+
+        for ($a = 0; $a < 5; $a++) {
+            for ($b = $a + 1; $b < 5; $b++) {
+                $edges[] = [$a, $b];
+            }
+        }
+
+        return self::edgesToConnections($edges);
+    }
+
+    /**
+     * @return true[][]
+     */
+    private static function getK33(): array
+    {
+        return self::edgesToConnections(self::getK33Edges());
+    }
+
+    /**
+     * @return list<array{int, int}>
+     */
+    private static function getK33Edges(): array
+    {
+        $edges = [];
+
+        foreach ([0, 1, 2] as $a) {
+            foreach ([3, 4, 5] as $b) {
+                $edges[] = [$a, $b];
+            }
+        }
+
+        return $edges;
+    }
+
+    /**
+     * Вершины нумеруются с нуля подряд: так их ждёт merge().
+     *
+     * @param array<array{int, int}> $edges
+     *
+     * @return true[][]
+     */
+    private static function edgesToConnections(array $edges): array
+    {
+        $connections = [];
+
+        foreach ($edges as [$a, $b]) {
+            $connections[$a][$b] = true;
+            $connections[$b][$a] = true;
+        }
+
+        return $connections;
     }
 }

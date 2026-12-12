@@ -9,6 +9,7 @@ use EugeneErg\Graphs\Aggregates\SliceAggregate;
 use EugeneErg\Graphs\Aggregates\Trace;
 use EugeneErg\Graphs\Exceptions\InvalidConnectionException;
 use EugeneErg\Graphs\Exceptions\InvalidVertexValueException;
+use EugeneErg\Graphs\Exceptions\NotPlanarGraphException;
 use EugeneErg\Graphs\ValueObjects\Edge;
 use EugeneErg\Graphs\ValueObjects\Graph;
 use EugeneErg\Graphs\ValueObjects\Point2D;
@@ -51,6 +52,7 @@ readonly class PlanarService
      *
      * @throws InvalidConnectionException
      * @throws InvalidVertexValueException
+     * @throws NotPlanarGraphException
      * @throws Exception
      */
     public function connectionsToSvg(array $connections, SliceAggregate $sliceAggregate, float $radius = 100.0): string
@@ -70,6 +72,7 @@ readonly class PlanarService
      *
      * @throws InvalidConnectionException
      * @throws InvalidVertexValueException
+     * @throws NotPlanarGraphException
      * @throws Exception
      */
     public function connectionsToCoordinates(array $connections, SliceAggregate $sliceAggregate, float $radius = 100.0): array
@@ -89,6 +92,7 @@ readonly class PlanarService
      *
      * @throws InvalidConnectionException
      * @throws InvalidVertexValueException
+     * @throws NotPlanarGraphException
      * @throws Exception
      */
     public function connectionsToFrames(

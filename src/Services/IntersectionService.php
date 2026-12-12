@@ -7,6 +7,7 @@ namespace EugeneErg\Graphs\Services;
 use EugeneErg\Graphs\Aggregates\Canvas;
 use EugeneErg\Graphs\Aggregates\SliceAggregate;
 use EugeneErg\Graphs\Aggregates\Trace;
+use EugeneErg\Graphs\Exceptions\NotPlanarGraphException;
 use EugeneErg\Graphs\ValueObjects\DirectionGraph;
 use EugeneErg\Graphs\ValueObjects\Intersection;
 use EugeneErg\Graphs\ValueObjects\StageKind;
@@ -57,7 +58,7 @@ readonly class IntersectionService
 
                         unset($undefined[$vertexB]);
                     } elseif ($intersections[$vertexB]->isOuter === $isOuter) {
-                        throw new \LogicException('graph is not planar');
+                        throw new NotPlanarGraphException();
                     }
                 }
             }
