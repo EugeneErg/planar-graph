@@ -25,7 +25,7 @@ final class PlanarServiceTest extends AbstractTestCase
     private const int FIRST_PLANAR_FRAME = 1;
 
     /**
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      *
      * @throws InvalidConnectionException
      * @throws InvalidVertexValueException
@@ -39,7 +39,7 @@ final class PlanarServiceTest extends AbstractTestCase
     }
 
     /**
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testEveryVertexGetsCoordinates(array $connections): void
@@ -53,7 +53,7 @@ final class PlanarServiceTest extends AbstractTestCase
      * Ни одна пара вершин не должна оказаться в одной точке —
      * иначе рисунок нечитаем при любом масштабе.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testVertexesDoNotCollide(array $connections): void
@@ -70,7 +70,7 @@ final class PlanarServiceTest extends AbstractTestCase
     }
 
     /**
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testEveryFrameAfterUntanglingIsPlanar(array $connections): void
@@ -91,7 +91,7 @@ final class PlanarServiceTest extends AbstractTestCase
     /**
      * Нулевой кадр — тот самый клубок: все вершины на одной окружности.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testFirstFrameIsCircleOfAllVertexes(array $connections): void
@@ -109,7 +109,7 @@ final class PlanarServiceTest extends AbstractTestCase
     }
 
     /**
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testSvgIsValidXml(array $connections): void
@@ -132,7 +132,7 @@ final class PlanarServiceTest extends AbstractTestCase
 
     public function testDisconnectedComponentsDoNotOverlap(): void
     {
-        $connections = self::merge(false, self::getSimpleTriangle(), self::getSimpleRectangleCase());
+        $connections = self::merge(self::getSimpleTriangle(), self::getSimpleRectangleCase());
 
         $coordinates = $this->layout($connections);
 
@@ -153,7 +153,7 @@ final class PlanarServiceTest extends AbstractTestCase
      * EdgeService не отмечал пройденные вершины и, не найдя пути, гонял
      * обход в ширину по кругу, пока не кончалась память.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getNonPlanarGraphs')]
     public function testNonPlanarGraphIsRejected(array $connections): void
@@ -171,7 +171,7 @@ final class PlanarServiceTest extends AbstractTestCase
     }
 
     /**
-     * @return array<string, array{true[][]}>
+     * @return array<string, array{array<int, array<int, true>>}>
      */
     public static function getNonPlanarGraphs(): array
     {
@@ -190,12 +190,12 @@ final class PlanarServiceTest extends AbstractTestCase
                 array_keys(self::getK33Edges()),
             )))],
             // Непланарный кусок рядом с плоским: отказ не зависит от соседей.
-            'K5 рядом с треугольником' => [self::merge(false, self::getSimpleTriangle(), self::getK5())],
+            'K5 рядом с треугольником' => [self::merge(self::getSimpleTriangle(), self::getK5())],
         ];
     }
 
     /**
-     * @return array<string, array{true[][]}>
+     * @return array<string, array{array<int, array<int, true>>}>
      */
     public static function getGraphs(): array
     {
@@ -218,7 +218,7 @@ final class PlanarServiceTest extends AbstractTestCase
     }
 
     /**
-     * @return true[][]
+     * @return array<int, array<int, true>>
      */
     private static function getSimpleRectangleCase(): array
     {
@@ -226,9 +226,9 @@ final class PlanarServiceTest extends AbstractTestCase
     }
 
     /**
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      *
-     * @return Point2D[]
+     * @return array<int, Point2D>
      */
     private function layout(array $connections): array
     {
@@ -236,9 +236,9 @@ final class PlanarServiceTest extends AbstractTestCase
     }
 
     /**
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      *
-     * @return Point2D[][]
+     * @return array<int, array<int, Point2D>>
      */
     private function frames(array $connections): array
     {
@@ -246,7 +246,7 @@ final class PlanarServiceTest extends AbstractTestCase
     }
 
     /**
-     * @return true[][]
+     * @return array<int, array<int, true>>
      */
     private static function getK5(): array
     {
@@ -262,7 +262,7 @@ final class PlanarServiceTest extends AbstractTestCase
     }
 
     /**
-     * @return true[][]
+     * @return array<int, array<int, true>>
      */
     private static function getK33(): array
     {
@@ -290,7 +290,7 @@ final class PlanarServiceTest extends AbstractTestCase
      *
      * @param array<array{int, int}> $edges
      *
-     * @return true[][]
+     * @return array<int, array<int, true>>
      */
     private static function edgesToConnections(array $edges): array
     {

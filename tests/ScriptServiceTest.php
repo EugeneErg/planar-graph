@@ -44,7 +44,7 @@ final class ScriptServiceTest extends AbstractTestCase
      * сделал то, ради чего выделял», записанное так, что нарушить его нельзя
      * случайно: выделение живёт внутри шага, а не само по себе.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testEveryMarkBelongsToItsOwnAction(array $connections): void
@@ -82,7 +82,7 @@ final class ScriptServiceTest extends AbstractTestCase
      * часть за раз — но от каждого куска своя. Две ветви одного куска делят
      * остаток, поэтому одновременными стать не могут.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testPartsLeaveOneAtATime(array $connections): void
@@ -126,7 +126,7 @@ final class ScriptServiceTest extends AbstractTestCase
      * запирание, рассказ снова превращается в «нашли все, потом отрезали все»,
      * и смотреть на него невозможно.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testEveryFindIsCutRightAway(array $connections): void
@@ -175,7 +175,7 @@ final class ScriptServiceTest extends AbstractTestCase
      * а не в том, в каком алгоритм записывает их на обратном ходу рекурсии.
      * Но сами ветви обязаны совпадать: показывать надо его работу, а не свою.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testCutBranchesAreTheOnesTheAlgorithmFound(array $connections): void
@@ -198,7 +198,8 @@ final class ScriptServiceTest extends AbstractTestCase
         }
 
         if ($found === []) {
-            self::assertTrue(true);
+            // Ветвей нет — проверять нечего, и это не провал.
+            $this->addToAssertionCount(1);
 
             return;
         }
@@ -245,7 +246,7 @@ final class ScriptServiceTest extends AbstractTestCase
      * На одном шаге алгоритма кусков сходится несколько; если дать им общее
      * действие, они появятся в кадре разом, и не видно, что к чему пристроилось.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testLayoutGrowsPieceByPiece(array $connections): void
@@ -265,7 +266,7 @@ final class ScriptServiceTest extends AbstractTestCase
      * Одним шагом это делать нельзя: грани обменяются шарами прямо на глазах,
      * и не видно ни что с чем склеили, ни откуда взялась новая палка.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testGlueIsThreeActions(array $connections): void
@@ -295,7 +296,7 @@ final class ScriptServiceTest extends AbstractTestCase
      * Связку вяжут между теми шарами, которых в сшиваемых гранях ещё не
      * связывали: она и есть то единственное, что склейка добавляет к графу.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testTieAddsAnEdgeThatWasNotThere(array $connections): void
@@ -338,7 +339,7 @@ final class ScriptServiceTest extends AbstractTestCase
      * Алгоритм — чистая логика, и правило тут простое; значит, и на картинке
      * оно должно читаться целиком, без подсказок.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testTieShowsWhereItCameFrom(array $connections): void
@@ -382,7 +383,7 @@ final class ScriptServiceTest extends AbstractTestCase
      * ровно одно. Между ними резать и складывать можно только в таком порядке:
      * укладывают то, что уже нарезано.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testStoryRunsInOrder(array $connections): void
@@ -412,7 +413,7 @@ final class ScriptServiceTest extends AbstractTestCase
      * Ради этого она и заведена. Порядок рассказа проверяют по ней, а не по
      * кадрам, — значит, читать её должно быть можно.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testInstructionReads(array $connections): void
@@ -426,7 +427,7 @@ final class ScriptServiceTest extends AbstractTestCase
      * Графы, на которых видно все действия сразу: на одном связном резать
      * нечего, на одном двусвязном нечего склеивать.
      *
-     * @return array<string, array{true[][]}>
+     * @return array<string, array{array<int, array<int, true>>}>
      */
     /**
      * Этап можно рассказать отдельно от остальных.
@@ -437,7 +438,7 @@ final class ScriptServiceTest extends AbstractTestCase
      * поэтому «до последнего разреза ветви» — это ещё и все поля кусков
      * до него.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testStageCanBeToldWithoutTheRest(array $connections): void
@@ -468,7 +469,7 @@ final class ScriptServiceTest extends AbstractTestCase
      * картинке останется запертый обход, про который так и не сказали, зачем
      * его запирали.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     #[DataProvider('getGraphs')]
     public function testQuestionLeavesWithItsAnswer(array $connections): void
@@ -548,7 +549,7 @@ final class ScriptServiceTest extends AbstractTestCase
         $counts = [];
 
         foreach ($this->compile(self::getSevenFields())->steps as $step) {
-            $kind = $step->kind?->value ?? '-';
+            $kind = $step->kind->value ?? '-';
             $counts[$kind] = ($counts[$kind] ?? 0) + count($step->actions());
         }
 
@@ -557,19 +558,22 @@ final class ScriptServiceTest extends AbstractTestCase
         self::assertSame(9 * 8, $counts['field'] ?? 0, 'Полей в двусвязных нашлось не по восемь.');
     }
 
+    /**
+     * @return array<string, array{array<int, array<int, true>>}>
+     */
     public static function getGraphs(): array
     {
         return [
             'треугольник' => [self::getSimpleTriangle()],
             'дерево с циклом' => [self::getSmallTree()],
-            'два куска' => [self::merge(false, self::getSimpleTriangle(), self::getRectangle())],
+            'два куска' => [self::merge(self::getSimpleTriangle(), self::getRectangle())],
             'большой граф' => [self::getBig1()],
             'большой с перешейками' => [self::getBig2()],
         ];
     }
 
     /**
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      */
     private function compile(array $connections): Script
     {

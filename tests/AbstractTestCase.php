@@ -93,7 +93,7 @@ abstract class AbstractTestCase extends TestCase
      * Сколько пар рёбер пересекается. У плоской укладки ноль.
      *
      * @param array<int, array<int, mixed>> $connections
-     * @param Point2D[] $coordinates
+     * @param array<int, Point2D> $coordinates
      */
     protected static function countCrossings(array $connections, array $coordinates): int
     {
@@ -157,7 +157,7 @@ abstract class AbstractTestCase extends TestCase
     }
 
     /**
-     * @param Point2D[] $coordinates
+     * @param array<int, Point2D> $coordinates
      */
     protected static function getMinVertexDistance(array $coordinates): float
     {
@@ -180,8 +180,8 @@ abstract class AbstractTestCase extends TestCase
      * и между вершиной и чужим ребром. Разнести вершины мало — вершина,
      * налезшая на чужое ребро, читается как пересечение, которого нет.
      *
-     * @param Point2D[] $coordinates
-     * @param true[][] $connections
+     * @param array<int, Point2D> $coordinates
+     * @param array<int, array<int, true>> $connections
      */
     protected static function getReadability(array $coordinates, array $connections): float
     {
@@ -208,7 +208,7 @@ abstract class AbstractTestCase extends TestCase
     /**
      * Полный конвейер до граней: связи => [внешняя грань, внутренние грани].
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      *
      * @return array{Edge, Edge[]}
      *
@@ -273,91 +273,164 @@ abstract class AbstractTestCase extends TestCase
         );
     }
 
+    /**
+     * @return array<int, array<int, true>>
+     */
     protected static function getSimpleTriangle(int $shift = 0): array
     {
-        return self::shiftVertexes($shift, require __DIR__.'/Cases/Graphs/SimpleTriangle.php');
+        return self::shiftVertexes($shift, self::loadGraph('SimpleTriangle'));
     }
 
+    /**
+     * @return array<int, array<int, true>>
+     */
     protected static function getLine(int $shift = 0): array
     {
-        return self::shiftVertexes($shift, require __DIR__.'/Cases/Graphs/Line.php');
+        return self::shiftVertexes($shift, self::loadGraph('Line'));
     }
 
+    /**
+     * @return array<int, array<int, true>>
+     */
     protected static function getThreeLines(int $shift = 0): array
     {
-        return self::shiftVertexes($shift, require __DIR__.'/Cases/Graphs/ThreeConnectedLInes.php');
+        return self::shiftVertexes($shift, self::loadGraph('ThreeConnectedLInes'));
     }
 
+    /**
+     * @return array<int, array<int, true>>
+     */
     protected static function getDot(int $shift = 0): array
     {
-        return self::shiftVertexes($shift, require __DIR__.'/Cases/Graphs/Dot.php');
+        return self::shiftVertexes($shift, self::loadGraph('Dot'));
     }
 
+    /**
+     * @return array<int, array<int, true>>
+     */
     protected static function getRectangle(int $shift = 0): array
     {
-        return self::shiftVertexes($shift, require __DIR__.'/Cases/Graphs/SimpleRectangle.php');
+        return self::shiftVertexes($shift, self::loadGraph('SimpleRectangle'));
     }
 
+    /**
+     * @return array<int, array<int, true>>
+     */
     protected static function getTriangleInTriangle(int $shift = 0): array
     {
-        return self::shiftVertexes($shift, require __DIR__.'/Cases/Graphs/TriangleInTriangle.php');
+        return self::shiftVertexes($shift, self::loadGraph('TriangleInTriangle'));
     }
 
+    /**
+     * @return array<int, array<int, true>>
+     */
     protected static function getTriangleInTriangleInTriangle(int $shift = 0): array
     {
-        return self::shiftVertexes($shift, require __DIR__.'/Cases/Graphs/TriangleInTriangleInTriangle.php');
+        return self::shiftVertexes($shift, self::loadGraph('TriangleInTriangleInTriangle'));
     }
 
+    /**
+     * @return array<int, array<int, true>>
+     */
     protected static function getBig1(int $shift = 0): array
     {
-        return self::shiftVertexes($shift, require __DIR__.'/Cases/Graphs/Big1.php');
+        return self::shiftVertexes($shift, self::loadGraph('Big1'));
     }
 
     /**
      * Большой несвязный граф с перешейками: два куска, в каждом несколько
      * двусвязных блоков, висящие деревья и точки сочленения между ними.
      *
-     * @return true[][]
+     * @return array<int, array<int, true>>
      */
     protected static function getBig2(int $shift = 0): array
     {
-        return self::shiftVertexes($shift, require __DIR__.'/Cases/Graphs/Big2.php');
+        return self::shiftVertexes($shift, self::loadGraph('Big2'));
     }
 
     /**
      * Семь несвязных кусков, в каждом семь двусвязных: цепочка из семи
      * треугольников на общих вершинах сочленения.
      *
-     * @return true[][]
+     * @return array<int, array<int, true>>
      */
     protected static function getSevenBySeven(int $shift = 0): array
     {
-        return self::shiftVertexes($shift, require __DIR__.'/Cases/Graphs/SevenBySeven.php');
+        return self::shiftVertexes($shift, self::loadGraph('SevenBySeven'));
     }
 
     /**
      * Три несвязных куска, в каждом три двусвязных, и каждый двусвязный —
      * колесо с семью спицами, то есть семь полей внутри и обод снаружи.
      *
-     * @return true[][]
+     * @return array<int, array<int, true>>
      */
     protected static function getSevenFields(int $shift = 0): array
     {
-        return self::shiftVertexes($shift, require __DIR__.'/Cases/Graphs/SevenFields.php');
+        return self::shiftVertexes($shift, self::loadGraph('SevenFields'));
     }
 
+    /**
+     * @return array<int, array<int, true>>
+     */
     protected static function getSmallTree(int $shift = 0): array
     {
-        return self::shiftVertexes($shift, require __DIR__.'/Cases/Graphs/SmallTree.php');
+        return self::shiftVertexes($shift, self::loadGraph('SmallTree'));
     }
 
+    /**
+     * Граф-фикстура из tests/Cases/Graphs. Файл отдаёт что угодно,
+     * поэтому форма проверяется здесь, а не принимается на веру.
+     *
+     * @return array<int, array<int, true>>
+     */
+    protected static function loadGraph(string $name): array
+    {
+        $connections = require __DIR__.'/Cases/Graphs/'.$name.'.php';
+
+        if (! is_array($connections)) {
+            throw new LogicException(sprintf('Фикстура %s — не массив.', $name));
+        }
+
+        $result = [];
+
+        foreach ($connections as $vertexA => $connection) {
+            if (! is_int($vertexA) || ! is_array($connection)) {
+                throw new LogicException(sprintf('Фикстура %s: вершина %s задана неверно.', $name, $vertexA));
+            }
+
+            $result[$vertexA] = [];
+
+            foreach ($connection as $vertexB => $value) {
+                if (! is_int($vertexB) || $value !== true) {
+                    throw new LogicException(sprintf('Фикстура %s: связь %d-%s задана неверно.', $name, $vertexA, $vertexB));
+                }
+
+                $result[$vertexA][$vertexB] = true;
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param array<int, array<int, true>> $connections
+     *
+     * @return array<int, array<int, true>>
+     */
     protected static function shiftVertexes(int $shift, array $connections): array
     {
         return $shift === 0
             ? $connections
-            : self::setVertexes(array_map(fn (int $vertex) => $vertex + $shift, array_keys($connections)), $connections);
+            : self::setVertexes(array_map(static fn (int $vertex): int => $vertex + $shift, array_keys($connections)), $connections);
     }
 
+    /**
+     * @param int[] $vertexes новые номера вершин, по порядку ключей $connections
+     * @param array<int, array<int, true>> $connections
+     *
+     * @return array<int, array<int, true>>
+     */
     protected static function setVertexes(array $vertexes, array $connections): array
     {
         $result = [];
@@ -372,45 +445,42 @@ abstract class AbstractTestCase extends TestCase
         return $result;
     }
 
-    protected static function merge(bool $randomize, array ...$allConnections): array
+    /**
+     * Несколько графов в одном: вершины каждого следующего сдвигаются
+     * за вершины предыдущих. Вершины каждого графа — 0..n-1 подряд.
+     *
+     * @param array<int, array<int, true>> ...$allConnections
+     *
+     * @return array<int, array<int, true>>
+     */
+    protected static function merge(array ...$allConnections): array
     {
-        $vertexCount = 0;
-        $shifts = [];
-        $connectionByNewVertex = [];
-
-        foreach ($allConnections as $pos => $connections) {
-            $shifts[$pos] = $vertexCount;
-            $countConnections = count($connections);
-
-            for ($i = 0; $i < $countConnections; $i++) {
-                $connectionByNewVertex[$vertexCount + $i] = $pos;
-            }
-
-            $vertexCount += $countConnections;
-        }
-
-        $vertexes = range(0, $vertexCount - 1);
-
-        if ($randomize) {
-            $vertexes = array_rand($vertexes, $vertexCount);
-        }
-
         $result = [];
+        $shift = 0;
 
-        foreach ($vertexes as $newVertexA) {
-            $pos = $connectionByNewVertex[$newVertexA];
-            $shift = $shifts[$pos];
-            $oldVertexA = $newVertexA - $shift;
-            $result[$newVertexA] = [];
+        foreach ($allConnections as $connections) {
+            $count = count($connections);
 
-            foreach ($allConnections[$pos][$oldVertexA] as $oldVertexB => $value) {
-                $result[$newVertexA][$oldVertexB + $shift] = $value;
+            for ($vertexA = 0; $vertexA < $count; $vertexA++) {
+                $result[$vertexA + $shift] = [];
+
+                foreach ($connections[$vertexA] ?? throw new LogicException('Вершины графа должны идти 0..n-1.') as $vertexB => $value) {
+                    $result[$vertexA + $shift][$vertexB + $shift] = $value;
+                }
             }
+
+            $shift += $count;
         }
 
         return $result;
     }
 
+    /**
+     * Матрица смежности строками: так расхождение видно глазами.
+     * Ключ — вершина (числовой ключ PHP хранит как int), у шапки — пробелы.
+     *
+     * @return array<int|string, string>
+     */
     protected static function graphToMatrix(GraphInterface $graph): array
     {
         $sizes = [];
@@ -435,7 +505,7 @@ abstract class AbstractTestCase extends TestCase
             $key = str_pad((string) $vertexA, $maxSize);
 
             foreach ($vertexes as $pos => $vertexB) {
-                $row[] = str_pad($graph->hasValue($vertexA, $vertexB) ? (string) $graph->getValue($vertexA, $vertexB) : '', $sizes[$pos]);
+                $row[] = str_pad($graph->hasValue($vertexA, $vertexB) ? self::cell($graph->getValue($vertexA, $vertexB)) : '', $sizes[$pos]);
             }
 
             $result[$key] = implode('|', $row);
@@ -444,13 +514,32 @@ abstract class AbstractTestCase extends TestCase
         return $result;
     }
 
+    /**
+     * Значение связи так, как его пишет матрица: true — «1», false — пусто.
+     */
+    private static function cell(mixed $value): string
+    {
+        return match (true) {
+            $value === true => '1',
+            $value === false, $value === null => '',
+            is_int($value) => (string) $value,
+            default => throw new LogicException('Неожиданное значение связи: '.get_debug_type($value)),
+        };
+    }
+
+    /**
+     * @template TKey of array-key
+     * @template TValue
+     * @template TResult
+     *
+     * @param array<TKey, TValue> $list
+     * @param callable(TValue): TResult $callback
+     *
+     * @return array<TKey, TResult>
+     */
     protected static function changeValue(array $list, callable $callback): array
     {
-        array_walk($list, function (mixed &$value) use ($callback) {
-            $value = $callback($value);
-        });
-
-        return $list;
+        return array_map($callback, $list);
     }
 
     protected function getIntersectService(?CanvasService $canvasService = null): IntersectionService
@@ -472,6 +561,9 @@ abstract class AbstractTestCase extends TestCase
         );
     }
 
+    /**
+     * @param array{object, string} $callback объект и имя его закрытого метода
+     */
     protected function runPrivateMethod(array $callback, mixed &...$parameters): mixed
     {
         try {
@@ -485,24 +577,13 @@ abstract class AbstractTestCase extends TestCase
     }
 
     /**
-     * @param bool[][] $branch
+     * @param array<int, array<int, bool>> $branch
+     *
      * @throws InvalidConnectionException
      * @throws InvalidVertexValueException
      */
     protected function arrayToDirectionGraph(array $branch): DirectionGraph
     {
         return $this->getGraphService()->graphToDirection($this->getGraphService()->createFromConnections($branch));
-    }
-
-    protected function generateRandomGraph(int $size, int $weight, bool $connected, bool $disconnected): Graph
-    {
-        //todo
-        $connections = [];
-        $outerVertexes = [];
-
-        for ($i = 0; $i < $size; $i++) {
-        }
-
-        return new Graph($connections, range(0, $size - 1));
     }
 }

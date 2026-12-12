@@ -26,7 +26,7 @@ final class CanvasServiceTest extends AbstractTestCase
 
     public function testFillStopsAtComponentBorder(): void
     {
-        $connections = self::merge(false, self::getSimpleTriangle(), self::getSimpleTriangle());
+        $connections = self::merge(self::getSimpleTriangle(), self::getSimpleTriangle());
         $canvas = new Canvas($this->getGraphService()->createFromConnections($connections));
 
         $painted = $this->getCanvasService()->fill($canvas, 0, 7);

@@ -7,6 +7,7 @@ namespace Tests;
 use EugeneErg\Graphs\Aggregates\SliceAggregate;
 use EugeneErg\Graphs\Exceptions\InvalidConnectionException;
 use EugeneErg\Graphs\Exceptions\InvalidVertexValueException;
+use EugeneErg\Graphs\ValueObjects\GraphInterface;
 use EugeneErg\Graphs\ValueObjects\Intersection;
 use EugeneErg\Graphs\ValueObjects\ZeroSlice;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -14,6 +15,11 @@ use PHPUnit\Framework\Attributes\DataProvider;
 final class IntersectionServiceTest extends AbstractTestCase
 {
     /**
+     * @param array<int, array<int, true>> $branch
+     * @param int[] $path
+     * @param array<int, bool> $outerVertexes
+     * @param Intersection[] $expected
+     *
      * @throws InvalidConnectionException
      * @throws InvalidVertexValueException
      * @throws \Exception
@@ -28,17 +34,28 @@ final class IntersectionServiceTest extends AbstractTestCase
         self::assertEquals($expected, $actual);
     }
 
+    /**
+     * @param int[] $path
+     * @param list<Intersection> $intersections
+     * @param array<int|string, string> $expected
+     */
     #[DataProvider('getGetIntersectionMatrixData')]
     public function testGetIntersectionMatrix(array $path, array $intersections, array $expected): void
     {
         $actual = $this->runPrivateMethod([$this->getIntersectService(), 'getIntersectionMatrix'], $path, $intersections);
 
+        self::assertInstanceOf(GraphInterface::class, $actual);
         self::assertEquals($expected, self::graphToMatrix($actual));
     }
 
     /**
      * @throws InvalidConnectionException
      * @throws InvalidVertexValueException
+     *
+     * @param array<int, array<int, true>> $branch
+     * @param int[] $path
+     * @param array<int, bool> $outerVertexes
+     * @param list<array{vertexes: int[], connections: array<int, bool>, is_outer: ?bool}> $expected
      */
     #[DataProvider('getGetIntersectionsData')]
     public function testGetIntersections(array $branch, array $path, array $outerVertexes, array $expected): void
@@ -47,12 +64,22 @@ final class IntersectionServiceTest extends AbstractTestCase
 
         $actual = $this->runPrivateMethod([$this->getIntersectService(), 'getIntersections'], $graph, $path, $outerVertexes);
 
+        self::assertIsArray($actual);
         $this->assertEquals(
             $expected,
-            self::changeValue($actual, fn (Intersection $intersection) => self::printIntersect($intersection)),
+            array_map(static function (mixed $intersection): array {
+                self::assertInstanceOf(Intersection::class, $intersection);
+
+                return self::printIntersect($intersection);
+            }, $actual),
         );
     }
 
+    /**
+     * @param int[] $path
+     * @param array<int, bool> $connectionsA
+     * @param array<int, bool> $connectionsB
+     */
     #[DataProvider('getIsConflictedData')]
     public function testIsConflicted(array $path, array $connectionsA, array $connectionsB, bool $expected): void
     {
@@ -61,6 +88,9 @@ final class IntersectionServiceTest extends AbstractTestCase
         $this->assertEquals($expected, $actual);
     }
 
+    /**
+     * @return list<array{array<int, array<int, true>>, int[], array<int, bool>, Intersection[]}>
+     */
     public static function getGetInnerIntersectionsData(): array
     {
         return [
@@ -79,6 +109,9 @@ final class IntersectionServiceTest extends AbstractTestCase
         ];
     }
 
+    /**
+     * @return list<array{int[], list<Intersection>, array<int|string, string>}>
+     */
     public static function getGetIntersectionMatrixData(): array
     {
         return [
@@ -107,6 +140,9 @@ final class IntersectionServiceTest extends AbstractTestCase
         ];
     }
 
+    /**
+     * @return list<array{array<int, array<int, true>>, int[], array<int, bool>, list<array{vertexes: int[], connections: array<int, bool>, is_outer: ?bool}>}>
+     */
     public static function getGetIntersectionsData(): array
     {
         return [
@@ -142,6 +178,9 @@ final class IntersectionServiceTest extends AbstractTestCase
         ];
     }
 
+    /**
+     * @return list<array{int[], array<int, bool>, array<int, bool>, bool}>
+     */
     public static function getIsConflictedData(): array
     {
         return [
@@ -178,12 +217,15 @@ final class IntersectionServiceTest extends AbstractTestCase
         ];
     }
 
+    /**
+     * @return array{vertexes: int[], connections: array<int, bool>, is_outer: ?bool}
+     */
     private static function printIntersect(Intersection $intersection): array
     {
         return [
             'vertexes' => $intersection->vertexes,
             'connections' => $intersection->connections,
-            'is_outer' => $intersection->isOuter ?? null,
+            'is_outer' => $intersection->isOuter(),
         ];
     }
 }

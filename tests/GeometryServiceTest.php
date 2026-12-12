@@ -186,11 +186,11 @@ final class GeometryServiceTest extends TestCase
     /**
      * @param array{int|float, int|float} ...$points
      *
-     * @return Point2D[]
+     * @return array<int, Point2D>
      */
     private static function polygon(array ...$points): array
     {
-        return array_map(static fn (array $point): Point2D => new Point2D((float) $point[0], (float) $point[1]), $points);
+        return array_values(array_map(static fn (array $point): Point2D => new Point2D((float) $point[0], (float) $point[1]), $points));
     }
 
     /**

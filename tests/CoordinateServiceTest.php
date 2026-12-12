@@ -222,11 +222,11 @@ final class CoordinateServiceTest extends AbstractTestCase
     }
 
     /**
-     * @return array{Edge, Edge[], Point2D[][]}
+     * @return array{Edge, Edge[], array<int, array<int, Point2D>>}
      */
     private function relax(string $name): array
     {
-        $connections = require __DIR__.'/Cases/Graphs/'.$name.'.php';
+        $connections = self::loadGraph($name);
         [$outerEdge, $faces] = $this->getFaces($connections);
         $service = $this->getCoordinateService();
         $arcs = $this->getArcService()->createArcs($faces, $outerEdge);

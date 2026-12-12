@@ -14,8 +14,11 @@ use PHPUnit\Framework\Attributes\DataProvider;
 final class TreeServiceTest extends AbstractTestCase
 {
     /**
-     * @throws InvalidConnectionException
-     * @throws InvalidVertexValueException
+     *  @throws InvalidConnectionException
+     *  @throws InvalidVertexValueException
+     *
+     * @param array<int, array<int, true>> $connections
+     * @param list<array<int, array<int, true>>> $expectedBranches
      */
     #[DataProvider('getFromConnectionGraphSuccessData')]
     public function testFromConnectionGraphSuccess(
@@ -41,6 +44,9 @@ final class TreeServiceTest extends AbstractTestCase
         self::assertEquals($expectedTreeConnections, $actual->connections);
     }
 
+    /**
+     * @return list<array{array<int, array<int, true>>, list<array<int, array<int, true>>>, DirectionGraph}>
+     */
     public static function getFromConnectionGraphSuccessData(): array
     {
         return [
