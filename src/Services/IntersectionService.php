@@ -38,7 +38,7 @@ readonly class IntersectionService
         $result = [];
 
         foreach ($intersections as $number => $intersection) {
-            isset($intersection->isOuter)
+            $intersection->isOuter() !== null
                 ? $defined[$number] = true
                 : $undefined[$number] = $intersection;
         }
@@ -57,7 +57,7 @@ readonly class IntersectionService
                         }
 
                         unset($undefined[$vertexB]);
-                    } elseif ($intersections[$vertexB]->isOuter === $isOuter) {
+                    } elseif ($intersections[$vertexB]->isOuter() === $isOuter) {
                         throw new NotPlanarGraphException();
                     }
                 }
@@ -79,7 +79,7 @@ readonly class IntersectionService
         // круг. В этом и состоит проверка: два несовместимых внутрь не
         // помещаются, и если развести их не удалось, граф не планарен.
         foreach ($intersections as $intersection) {
-            if ($intersection->isOuter) {
+            if ($intersection->isOuter() === true) {
                 $trace?->add(
                     StageKind::Outside,
                     sprintf('Снаружи обхода: %s', implode(' - ', $intersection->vertexes)),

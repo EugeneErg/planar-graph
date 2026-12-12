@@ -265,7 +265,7 @@ final readonly class ArcService
                 static fn (Edge $face): string => implode(' - ', $face->vertexes),
                 $faces,
             ))),
-            array_map(static fn (Edge $face): array => $face->vertexes, $faces),
+            array_values(array_map(static fn (Edge $face): array => $face->vertexes, $faces)),
             $numbers,
             [],
             array_map(static fn (int $number): array => array_merge(...$arcs[$number]->vertexes), $numbers),
@@ -495,6 +495,9 @@ final readonly class ArcService
         return array_merge(...$parents);
     }
 
+    /**
+     * @param Closure(int[], TroubleTree, ?bool, ?TroubleTree=): void $closure
+     */
     private function mapTree(Trouble $trouble, int $leftVertex, int $rightVertex, Closure $closure): void
     {
         $leftTree = $trouble->trees[$leftVertex];
@@ -593,7 +596,8 @@ final readonly class ArcService
                 $leftArc = array_slice($solution->trouble->vertexes, $pos);
                 $newArcs[] = [&$leftArc];
                 $leftPart1 = $leftPart;
-                $leftPart1[] = array_shift($mainVertexes[0]);
+                $leftPart1[] = array_shift($mainVertexes[0])
+                    ?? throw new LogicException('Главная дуга пуста.');
                 $mainVertexes = array_merge([$leftPart1], $mainVertexes);
                 $innerEdges = $this->excludeEdges($solution->trouble->edges, $innerEdges);
                 $graphs[] = new SubGraph(new Edge(array_merge($leftPart, $leftArc)), $innerEdges);
@@ -610,7 +614,8 @@ final readonly class ArcService
                 $rightArc = array_slice($solution->trouble->vertexes, 0, $pos + 1);
                 $newArcs[] = [&$rightArc];
                 $rightPart1 = $rightPath;
-                array_unshift($rightPart1, array_pop($mainVertexes[count($mainVertexes) - 1]));
+                array_unshift($rightPart1, array_pop($mainVertexes[count($mainVertexes) - 1])
+                    ?? throw new LogicException('Главная дуга пуста.'));
                 $mainVertexes = array_merge($mainVertexes, [$rightPart1]);
                 $innerEdges = $this->excludeEdges($solution->trouble->edges, $innerEdges);
                 $graphs[] = new SubGraph(new Edge(array_merge($rightArc, $rightPath)), $innerEdges);

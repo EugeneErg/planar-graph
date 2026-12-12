@@ -7,7 +7,7 @@ namespace EugeneErg\Graphs\ValueObjects;
 final readonly class Graph implements GraphInterface
 {
     /**
-     * @param bool[][] $connections
+     * @param array<int, array<int, bool>> $connections
      * @param int[] $vertexes
      */
     public function __construct(private array $connections, public array $vertexes)
@@ -19,11 +19,17 @@ final readonly class Graph implements GraphInterface
         return $this->vertexes;
     }
 
+    /**
+     * @return array<int, array<int, bool>>
+     */
     public function getConnections(): array
     {
         return $this->connections;
     }
 
+    /**
+     * @return array<int, bool>|null
+     */
     public function getConnection(int $vertex): ?array
     {
         return $this->connections[$vertex] ?? null;

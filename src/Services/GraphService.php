@@ -53,19 +53,40 @@ readonly class GraphService
     }
 
     /**
-     * @param bool[][] $connections
+     * Входные данные проверяются здесь, поэтому тип у них нестрогий.
+     *
+     * @param array<array<mixed>> $connections вершина => [сосед => true]
+     *
      * @throws InvalidConnectionException
      * @throws InvalidVertexValueException
      */
     public function createFromConnections(array $connections): Graph
     {
-        $vertexes = array_keys($connections);
+        $vertexes = [];
+        $checked = [];
 
-        foreach ($vertexes as $vertexA) {
+        foreach ($connections as $vertexA => $connection) {
             if (! is_int($vertexA)) {
                 throw new InvalidVertexValueException();
             }
 
+            $vertexes[] = $vertexA;
+            $checked[$vertexA] = [];
+
+            foreach ($connection as $vertexB => $value) {
+                if (! is_int($vertexB)) {
+                    throw new InvalidVertexValueException();
+                }
+
+                if ($value !== true) {
+                    throw new InvalidConnectionException('Invalid connection value.');
+                }
+
+                $checked[$vertexA][$vertexB] = true;
+            }
+        }
+
+        foreach ($vertexes as $vertexA) {
             foreach ($vertexes as $vertexB) {
                 $connectionABExists = array_key_exists($vertexB, $connections[$vertexA]);
 
@@ -78,16 +99,12 @@ readonly class GraphService
                 }
 
                 if ($vertexA === $vertexB) {
-                    throw new InvalidConnectionException('todo message 1'); //todo
-                }
-
-                if ($connections[$vertexA][$vertexB] !== true) {
-                    throw new InvalidConnectionException('Invalid connection value.');
+                    throw new InvalidConnectionException('Loop: vertex is connected to itself.');
                 }
             }
         }
 
-        return new Graph($connections, $vertexes);
+        return new Graph($checked, $vertexes);
     }
 
     /**
@@ -156,10 +173,6 @@ readonly class GraphService
     {
         $connections = [];
 
-        /**
-         * @var int $vertexA
-         * @var array<bool|int> $connection
-         */
         foreach ($graph->getConnections() as $vertexA => $connection) {
             foreach ($connection as $vertexB => $value) {
                 $connections[$vertexA][$vertexB] = (int) $value;

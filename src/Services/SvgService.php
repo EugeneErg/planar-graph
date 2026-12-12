@@ -58,8 +58,8 @@ final readonly class SvgService
     /**
      * Неподвижная картинка одной укладки.
      *
-     * @param Point2D[] $coordinates
-     * @param true[][] $connections
+     * @param array<int, Point2D> $coordinates
+     * @param array<int, array<int, true>> $connections
      */
     public function render(array $coordinates, array $connections): string
     {
@@ -235,7 +235,7 @@ final readonly class SvgService
      * укладке лежат друг на друге, и если их считать, расстояние всегда ноль
      * и масштабировать нечего.
      *
-     * @param Point2D[] $vertexes
+     * @param array<string, Point2D> $vertexes экземпляр => точка
      */
     private function getMinVertexDistance(array $vertexes): ?float
     {
@@ -335,13 +335,7 @@ final readonly class SvgService
         // Ребро — путь из одного отрезка: оба конца едут одной анимацией,
         // а не четырьмя (x1, y1, x2, y2), у каждой из которых свой список
         // моментов и сглаживаний.
-        $line = static fn (array $item): string => sprintf(
-            'M%s %sL%s %s',
-            self::coord($item[0]->x),
-            self::coord($item[0]->y),
-            self::coord($item[1]->x),
-            self::coord($item[1]->y),
-        );
+        $line = self::linePath(...);
         $animations = $this->renderAnimate(
             'd',
             array_map(static fn (?array $item): string => $line($item ?? $first), $points),
@@ -937,14 +931,27 @@ final readonly class SvgService
     }
 
     /**
+     * @param array{Point2D, Point2D} $item концы ребра
+     */
+    private static function linePath(array $item): string
+    {
+        return sprintf(
+            'M%s %sL%s %s',
+            self::coord($item[0]->x),
+            self::coord($item[0]->y),
+            self::coord($item[1]->x),
+            self::coord($item[1]->y),
+        );
+    }
+
+    /**
      * Координата — целым пикселем: полпикселя глазу не видно, а каждая
      * цифра повторяется в записи пути сотни тысяч раз.
      */
     private static function coord(float $value): string
     {
-        $result = (string) (int) round($value);
-
-        return $result === '-0' ? '0' : $result;
+        // Приведение к int уже убирает минус у нуля: (int) -0.0 === 0.
+        return (string) (int) round($value);
     }
 
     private static function number(float $value): string

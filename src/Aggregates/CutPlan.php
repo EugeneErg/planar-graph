@@ -33,7 +33,7 @@ final class CutPlan
     /** Кусок лежит там же, где лежал исходный граф. */
     public const int HOME = -1;
 
-    /** @var Cutout[] */
+    /** @var array<int, Cutout> */
     private array $cutouts = [];
 
     /** @var array<int, int> кусок => состояние, в котором он появился */
@@ -207,7 +207,7 @@ final class CutPlan
     }
 
     /**
-     * @return Cutout[]
+     * @return array<int, Cutout> номер куска => кусок
      */
     public function getCutouts(): array
     {

@@ -84,7 +84,7 @@ readonly class TreeService
 
     /**
      * @param int[] $articulationVertex
-     * @param int[] $result
+     * @param array<int, int[]> $result найденные ветви: вершины каждой
      */
     private function split(
         array &$articulationVertex,

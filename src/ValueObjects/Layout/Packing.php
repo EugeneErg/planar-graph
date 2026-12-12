@@ -262,6 +262,10 @@ final readonly class Packing
      */
     private function getEnclosing(array $circles): array
     {
+        if ($circles === []) {
+            return [.0, .0, .0];
+        }
+
         $left = min(array_map(static fn (array $c): float => $c[0] - $c[2], $circles));
         $right = max(array_map(static fn (array $c): float => $c[0] + $c[2], $circles));
         $top = min(array_map(static fn (array $c): float => $c[1] - $c[2], $circles));

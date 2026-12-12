@@ -48,7 +48,7 @@ readonly class PlanarService
      * Анимированная картинка: клубок вершин на окружности распутывается
      * в плоскую укладку и расходится до читаемого вида.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      *
      * @throws InvalidConnectionException
      * @throws InvalidVertexValueException
@@ -66,9 +66,9 @@ readonly class PlanarService
     /**
      * Итоговая укладка: вершина => координата.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      *
-     * @return Point2D[]
+     * @return array<int, Point2D>
      *
      * @throws InvalidConnectionException
      * @throws InvalidVertexValueException
@@ -86,9 +86,9 @@ readonly class PlanarService
      * Все состояния укладки по порядку. Нулевой кадр — исходный клубок:
      * все вершины на одной окружности в порядке номеров.
      *
-     * @param true[][] $connections
+     * @param array<int, array<int, true>> $connections
      *
-     * @return Point2D[][]
+     * @return array<int, array<int, Point2D>>
      *
      * @throws InvalidConnectionException
      * @throws InvalidVertexValueException
@@ -167,7 +167,7 @@ readonly class PlanarService
     }
 
     /**
-     * @param Point2D[][][] $components
+     * @param array<int, array<int, array<int, Point2D>>> $components
      *
      * @return array<int, true>
      */
@@ -232,7 +232,7 @@ readonly class PlanarService
      *
      * @param Edge[] $faces
      *
-     * @return Point2D[][]
+     * @return array<int, array<int, Point2D>>
      */
     private function getComponentFrames(Edge $outerEdge, array $faces, float $radius, ?Trace $trace = null): array
     {
@@ -249,9 +249,9 @@ readonly class PlanarService
     /**
      * Разносит связные куски по горизонтали, чтобы они не наезжали друг на друга.
      *
-     * @param Point2D[][][] $components
+     * @param array<int, array<int, array<int, Point2D>>> $components
      *
-     * @return Point2D[][][]
+     * @return array<int, array<int, array<int, Point2D>>>
      */
     private function shiftComponents(array $components, float $radius): array
     {
@@ -280,7 +280,7 @@ readonly class PlanarService
     }
 
     /**
-     * @param Point2D[][] $frames
+     * @param array<int, array<int, Point2D>> $frames
      *
      * @return array{float, float}
      */
@@ -303,12 +303,16 @@ readonly class PlanarService
      * Куски расслабляются одновременно, поэтому короткие последовательности
      * кадров продлеваются последним состоянием.
      *
-     * @param Point2D[][][] $components
+     * @param array<int, array<int, array<int, Point2D>>> $components
      *
-     * @return Point2D[][]
+     * @return array<int, array<int, Point2D>>
      */
     private function mergeComponents(array $components): array
     {
+        if ($components === []) {
+            return [];
+        }
+
         $length = max(array_map(count(...), $components));
         $result = [];
 
@@ -332,7 +336,7 @@ readonly class PlanarService
      * Вершины на окружности должны стоять не теснее, чем в итоговой укладке,
      * иначе клубок слипается в кашу и разглядеть в нём нечего.
      *
-     * @param Point2D[] $frame итоговая укладка
+     * @param array<int, Point2D> $frame итоговая укладка
      */
     private function getTangledRadius(array $frame, float $radius): float
     {
@@ -348,7 +352,7 @@ readonly class PlanarService
     }
 
     /**
-     * @param Point2D[] $frame
+     * @param array<int, Point2D> $frame
      */
     private function getMinVertexDistance(array $frame): float
     {

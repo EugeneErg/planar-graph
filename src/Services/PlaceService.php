@@ -40,7 +40,7 @@ final readonly class PlaceService
      *
      * @param int[] $order вершины в том порядке, в каком они лягут на круг
      *
-     * @return Point2D[]
+     * @return array<int, Point2D>
      */
     public function getCircle(array $order, Point2D $center, float $radius, float $turn = .0): array
     {
@@ -67,7 +67,7 @@ final readonly class PlaceService
      *
      * @param int[] $order
      *
-     * @return Point2D[]
+     * @return array<int, Point2D> вершина => точка
      */
     public function getWheel(array $order, Point2D $center, float $radius): array
     {
@@ -116,7 +116,7 @@ final readonly class PlaceService
      * и лягут на круг, чтобы не перемешаться.
      *
      * @param int[] $vertexes
-     * @param Point2D[] $coordinates
+     * @param array<int, Point2D> $coordinates
      *
      * @return array<int, float>
      */
@@ -253,9 +253,9 @@ final readonly class PlaceService
      * Координаты только этих вершин.
      *
      * @param int[] $vertexes
-     * @param Point2D[] $coordinates
+     * @param array<int, Point2D> $coordinates
      *
-     * @return Point2D[]
+     * @return array<int, Point2D>
      */
     public function getPoints(array $vertexes, array $coordinates): array
     {
@@ -273,7 +273,7 @@ final readonly class PlaceService
     /**
      * Насколько далеко точки уходят от центра.
      *
-     * @param Point2D[] $points
+     * @param array<int, Point2D> $points
      */
     public function getRadius(Point2D $center, array $points): float
     {
@@ -287,7 +287,7 @@ final readonly class PlaceService
     }
 
     /**
-     * @param Point2D[] $points
+     * @param array<int, Point2D> $points
      */
     public function getCenter(array $points): Point2D
     {

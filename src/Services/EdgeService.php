@@ -14,6 +14,7 @@ use EugeneErg\Graphs\ValueObjects\Intersection;
 use EugeneErg\Graphs\ValueObjects\StageKind;
 use EugeneErg\Graphs\ValueObjects\TreeEdge;
 use Exception;
+use LogicException;
 
 readonly class EdgeService
 {
@@ -83,7 +84,7 @@ readonly class EdgeService
                     $innerVertexes = $this->getInnerVertexes($branch, $path, $outerVertexes, $slice, $trace);
 
                     if (
-                        $first && ! $hasOuter
+                        $first
                         && count($innerVertexes) + count($path) === count($branch->getVertexes())
                     ) {
                         $innerVertexes = [];
@@ -227,10 +228,10 @@ readonly class EdgeService
         $result = [$currentVertex];
 
         for ($step = count($steps) - 1; $step > 0; $step--) {
-            $currentVertex = $steps[$step][$currentVertex];
-            if ($currentVertex !== null) {
-                $result[] = $currentVertex;
-            }
+            // На шагах после нулевого предок у вершины есть всегда.
+            $currentVertex = $steps[$step][$currentVertex]
+                ?? throw new LogicException('Обход в ширину потерял путь.');
+            $result[] = $currentVertex;
         }
 
         return $result;

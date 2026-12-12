@@ -819,6 +819,7 @@ final readonly class InstructionService
         // Текущий круг: запертый обход, законченные заливки, вынесенное.
         $walk = null;
         $fills = [];
+        /** @var list<int[]> $outside */
         $outside = [];
         // Заливка, которая идёт прямо сейчас.
         $from = null;
@@ -839,7 +840,11 @@ final readonly class InstructionService
             $highlight = array_values(array_map(intval(...), $stage->highlight));
 
             if ($stage->kind === StageKind::Block) {
-                [$walk, $fills, $outside, $from, $waves] = [$highlight, [], [], null, []];
+                $walk = $highlight;
+                $fills = [];
+                $outside = [];
+                $from = null;
+                $waves = [];
 
                 continue;
             }
@@ -909,11 +914,8 @@ final readonly class InstructionService
 
         $result = [];
 
-        foreach (array_keys($free) as $start) {
-            if (! isset($free[$start])) {
-                continue;
-            }
-
+        while ($free !== []) {
+            $start = array_key_first($free);
             unset($free[$start]);
             $piece = [$start];
 

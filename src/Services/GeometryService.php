@@ -20,7 +20,7 @@ final readonly class GeometryService
      * Удвоенная ориентированная площадь многоугольника.
      * Положительна для обхода против часовой стрелки в обычной системе координат.
      *
-     * @param Point2D[] $polygon
+     * @param Point2D[] $polygon вершины по порядку обхода, ключи не важны
      */
     public function doubleArea(array $polygon): float
     {
@@ -43,7 +43,7 @@ final readonly class GeometryService
      * Среднее по вершинам не годится: оно смещается туда, где вершины стоят чаще,
      * и вершина продолжает липнуть к плотному участку.
      *
-     * @param Point2D[] $polygon
+     * @param array<int, Point2D> $polygon
      */
     public function centroid(array $polygon): Point2D
     {
@@ -75,7 +75,7 @@ final readonly class GeometryService
     }
 
     /**
-     * @param Point2D[] $points
+     * @param array<int, Point2D> $points
      */
     public function averagePoint(array $points): Point2D
     {
@@ -292,7 +292,7 @@ final readonly class GeometryService
     /**
      * Точка внутри многоугольника (трассировка луча). Точки на границе не считаются внутренними.
      *
-     * @param Point2D[] $polygon
+     * @param array<int, Point2D> $polygon
      */
     public function isPointInPolygon(Point2D $point, array $polygon): bool
     {
@@ -339,9 +339,9 @@ final readonly class GeometryService
      * уходит дальше и находит стену позади, из-за которой угол загораживает обзор.
      * Отсортированные по углу точки попадания и образуют границу видимой области.
      *
-     * @param Point2D[] $polygon
+     * @param array<int, Point2D> $polygon
      *
-     * @return Point2D[]
+     * @return array<int, Point2D>
      */
     public function visibilityPolygon(Point2D $origin, array $polygon): array
     {
@@ -398,7 +398,7 @@ final readonly class GeometryService
      * на пути к цели, до которой ещё можно дойти, не пересекая границу.
      * Отступ не даёт встать вплотную к стене.
      *
-     * @param Point2D[] $polygon
+     * @param array<int, Point2D> $polygon
      */
     public function clipToPolygon(Point2D $origin, Point2D $target, array $polygon, float $margin = 0.9): Point2D
     {
@@ -426,7 +426,7 @@ final readonly class GeometryService
     /**
      * Ближайшая к началу точка попадания луча в границу многоугольника.
      *
-     * @param Point2D[] $polygon
+     * @param array<int, Point2D> $polygon
      */
     private function castRay(Point2D $origin, float $angle, array $polygon): ?Point2D
     {
@@ -440,7 +440,7 @@ final readonly class GeometryService
     /**
      * Расстояние от точки до границы многоугольника в заданном направлении.
      *
-     * @param Point2D[] $polygon
+     * @param array<int, Point2D> $polygon
      */
     private function rayLength(Point2D $origin, float $angle, array $polygon): ?float
     {

@@ -7,7 +7,7 @@ namespace EugeneErg\Graphs\ValueObjects;
 final readonly class Arc
 {
     /**
-     * @param int[][] $vertexes
+     * @param array<int, int[]> $vertexes части дуги, каждая — вершины по порядку
      */
     public function __construct(public GravityInterface $gravity, public array $vertexes)
     {

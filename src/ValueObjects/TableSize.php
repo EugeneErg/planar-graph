@@ -44,9 +44,9 @@ final readonly class TableSize
     /**
      * Стол, поставленный в эту точку.
      *
-     * @param Point2D[] $home домашние места вершин, уже посчитанные вокруг
+     * @param array<int, Point2D> $home домашние места вершин, уже посчитанные вокруг
      *                        этой же точки
-     * @param Point2D[] $slots места вокруг стола
+     * @param array<int, Point2D> $slots места вокруг стола
      */
     public function at(Point2D $point, array $home, array $slots): Table
     {
