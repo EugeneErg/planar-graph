@@ -47,11 +47,11 @@ final readonly class SvgService
     private const float SECONDS_PER_WEIGHT = 0.45;
 
     public function __construct(
+        private GeometryService $geometry,
         private float $vertexRadius = 11.0,
         private float $margin = 24.0,
         private float $minVertexGap = 3.2,
         private float $minEdgeGap = 1.2,
-        private GeometryService $geometry = new GeometryService(),
     ) {
     }
 

@@ -11,16 +11,7 @@ declare(strict_types=1);
  */
 
 use EugeneErg\Graphs\Aggregates\SliceAggregate;
-use EugeneErg\Graphs\Services\ArcService;
-use EugeneErg\Graphs\Services\CanvasService;
-use EugeneErg\Graphs\Services\CoordinateService;
-use EugeneErg\Graphs\Services\EdgeService;
-use EugeneErg\Graphs\Services\GraphService;
-use EugeneErg\Graphs\Services\IntersectionService;
-use EugeneErg\Graphs\Services\PlanarService;
-use EugeneErg\Graphs\Services\SvgService;
-use EugeneErg\Graphs\Services\TreeService;
-use EugeneErg\Graphs\Services\VertexService;
+use EugeneErg\Graphs\PlanarServiceFactory;
 use EugeneErg\Graphs\ValueObjects\ZeroSlice;
 
 require __DIR__.'/../vendor/autoload.php';
@@ -34,22 +25,9 @@ if (! is_file($file)) {
     exit(1);
 }
 
-/** @var true[][] $connections */
+/** @var array<int, array<int, true>> $connections */
 $connections = require $file;
 
-$canvasService = new CanvasService();
-$graphService = new GraphService($canvasService);
-$intersectionService = new IntersectionService($canvasService);
-$edgeService = new EdgeService($canvasService, $intersectionService, $graphService);
-
-$planarService = new PlanarService(
-    $graphService,
-    new TreeService($canvasService, $graphService),
-    $edgeService,
-    new VertexService($graphService, $edgeService),
-    new ArcService(),
-    new CoordinateService(),
-    new SvgService(),
-);
+$planarService = (new PlanarServiceFactory())->create();
 
 echo $planarService->connectionsToSvg($connections, new SliceAggregate(new ZeroSlice()));

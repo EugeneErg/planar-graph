@@ -1,0 +1,122 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Graphs;
+
+use EugeneErg\Graphs\Services\ArcService;
+use EugeneErg\Graphs\Services\ArenaGeometry;
+use EugeneErg\Graphs\Services\CanvasService;
+use EugeneErg\Graphs\Services\CoordinateService;
+use EugeneErg\Graphs\Services\EdgeService;
+use EugeneErg\Graphs\Services\GeometryService;
+use EugeneErg\Graphs\Services\GraphService;
+use EugeneErg\Graphs\Services\IntersectionService;
+use EugeneErg\Graphs\Services\MotionService;
+use EugeneErg\Graphs\Services\PlaceService;
+use EugeneErg\Graphs\Services\PlanarService;
+use EugeneErg\Graphs\Services\ScriptService;
+use EugeneErg\Graphs\Services\StoryService;
+use EugeneErg\Graphs\Services\SvgService;
+use EugeneErg\Graphs\Services\TreeService;
+use EugeneErg\Graphs\Services\VertexService;
+
+/**
+ * Единственное место, где сервисы собираются вместе.
+ *
+ * Сами сервисы зависимостей не создают: всё, что им нужно, приходит
+ * в конструктор. Поэтому любую часть можно подменить, а кто от кого
+ * зависит, видно здесь целиком. Сервисы без состояния, так что каждый
+ * метод просто собирает свежий экземпляр.
+ */
+final class PlanarServiceFactory
+{
+    public function create(): PlanarService
+    {
+        $canvas = $this->canvas();
+        $graph = $this->graph($canvas);
+        $edge = $this->edge($canvas, $graph);
+
+        return new PlanarService(
+            $graph,
+            new TreeService($canvas, $graph),
+            $edge,
+            new VertexService($graph, $edge),
+            new ArcService(),
+            $this->coordinate(),
+            $this->svg(),
+            $this->story(),
+            $this->geometry(),
+        );
+    }
+
+    public function canvas(): CanvasService
+    {
+        return new CanvasService();
+    }
+
+    public function graph(?CanvasService $canvas = null): GraphService
+    {
+        return new GraphService($canvas ?? $this->canvas());
+    }
+
+    public function intersection(?CanvasService $canvas = null): IntersectionService
+    {
+        return new IntersectionService($canvas ?? $this->canvas());
+    }
+
+    public function edge(?CanvasService $canvas = null, ?GraphService $graph = null): EdgeService
+    {
+        $canvas ??= $this->canvas();
+
+        return new EdgeService($canvas, $this->intersection($canvas), $graph ?? $this->graph($canvas));
+    }
+
+    public function geometry(): GeometryService
+    {
+        return new GeometryService();
+    }
+
+    public function motion(): MotionService
+    {
+        return new MotionService($this->geometry());
+    }
+
+    public function place(): PlaceService
+    {
+        return new PlaceService();
+    }
+
+    public function coordinate(int $maxIterations = 800, float $accuracy = 0.01): CoordinateService
+    {
+        return new CoordinateService($this->geometry(), $this->motion(), $maxIterations, $accuracy);
+    }
+
+    public function script(): ScriptService
+    {
+        return new ScriptService($this->motion());
+    }
+
+    public function story(int $targetFrames = 2): StoryService
+    {
+        return new StoryService($this->motion(), $this->script(), $this->place(), $targetFrames);
+    }
+
+    public function svg(
+        float $vertexRadius = 11.0,
+        float $margin = 24.0,
+        float $minVertexGap = 3.2,
+        float $minEdgeGap = 1.2,
+    ): SvgService {
+        return new SvgService($this->geometry(), $vertexRadius, $margin, $minVertexGap, $minEdgeGap);
+    }
+
+    /**
+     * Раскладка нового конвейера. В отличие от остальных, у неё есть
+     * состояние, поэтому каждому рендеру — своя.
+     */
+    public function arenaGeometry(): ArenaGeometry
+    {
+        return new ArenaGeometry($this->place(), $this->geometry());
+    }
+}

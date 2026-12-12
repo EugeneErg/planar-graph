@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Tests;
 
 use EugeneErg\Graphs\Aggregates\SliceAggregate;
-use EugeneErg\Graphs\Services\GeometryService;
 use EugeneErg\Graphs\Services\MotionService;
 use EugeneErg\Graphs\ValueObjects\Point2D;
 use EugeneErg\Graphs\ValueObjects\ZeroSlice;
@@ -218,6 +217,6 @@ final class MotionServiceTest extends AbstractTestCase
 
     private function service(): MotionService
     {
-        return new MotionService(new GeometryService());
+        return self::factory()->motion();
     }
 }

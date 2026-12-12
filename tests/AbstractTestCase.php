@@ -8,6 +8,7 @@ use EugeneErg\Graphs\Aggregates\ArticulationVertexesAggregate;
 use EugeneErg\Graphs\Aggregates\SliceAggregate;
 use EugeneErg\Graphs\Exceptions\InvalidConnectionException;
 use EugeneErg\Graphs\Exceptions\InvalidVertexValueException;
+use EugeneErg\Graphs\PlanarServiceFactory;
 use EugeneErg\Graphs\Services\ArcService;
 use EugeneErg\Graphs\Services\CanvasService;
 use EugeneErg\Graphs\Services\CoordinateService;
@@ -21,7 +22,6 @@ use EugeneErg\Graphs\Services\TreeService;
 use EugeneErg\Graphs\Services\VertexService;
 use EugeneErg\Graphs\ValueObjects\DirectionGraph;
 use EugeneErg\Graphs\ValueObjects\Edge;
-use EugeneErg\Graphs\ValueObjects\Graph;
 use EugeneErg\Graphs\ValueObjects\GraphInterface;
 use EugeneErg\Graphs\ValueObjects\Point2D;
 use EugeneErg\Graphs\ValueObjects\ZeroSlice;
@@ -33,6 +33,11 @@ use ReflectionMethod;
 
 abstract class AbstractTestCase extends TestCase
 {
+    protected static function factory(): PlanarServiceFactory
+    {
+        return new PlanarServiceFactory();
+    }
+
     protected function getCanvasService(): CanvasService
     {
         return new CanvasService();
@@ -81,12 +86,12 @@ abstract class AbstractTestCase extends TestCase
 
     protected function getCoordinateService(): CoordinateService
     {
-        return new CoordinateService();
+        return self::factory()->coordinate();
     }
 
     protected function getSvgService(): SvgService
     {
-        return new SvgService();
+        return self::factory()->svg();
     }
 
     /**
@@ -248,29 +253,9 @@ abstract class AbstractTestCase extends TestCase
         return [$outerEdge, array_values($faces)];
     }
 
-    protected function getPlanarService(
-        ?CanvasService $canvasService = null,
-        ?GraphService $graphService = null,
-        ?TreeService $treeService = null,
-        ?EdgeService $edgeService = null,
-        ?IntersectionService $intersectionService = null,
-        ?ArcService $arcService = null,
-        ?CoordinateService $coordinateService = null,
-    ): PlanarService {
-        $canvasService ??= $this->getCanvasService();
-        $graphService ??= $this->getGraphService($canvasService);
-        $treeService ??= $this->getTreeService($canvasService, $graphService);
-        $intersectionService ??= $this->getIntersectService($canvasService);
-        $edgeService ??= $this->getEdgeService($canvasService, $intersectionService, $graphService);
-
-        return new PlanarService(
-            $graphService,
-            $treeService,
-            $edgeService,
-            $this->getVertexService($canvasService, $graphService, $edgeService, $intersectionService),
-            $arcService ?? $this->getArcService(),
-            $coordinateService ?? new CoordinateService(),
-        );
+    protected function getPlanarService(): PlanarService
+    {
+        return self::factory()->create();
     }
 
     /**

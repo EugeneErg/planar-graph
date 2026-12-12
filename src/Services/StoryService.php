@@ -15,7 +15,6 @@ use EugeneErg\Graphs\ValueObjects\Script\Aside;
 use EugeneErg\Graphs\ValueObjects\Script\Block;
 use EugeneErg\Graphs\ValueObjects\Script\Build;
 use EugeneErg\Graphs\ValueObjects\Script\Cut;
-use EugeneErg\Graphs\ValueObjects\Script\Detach;
 use EugeneErg\Graphs\ValueObjects\Script\Join;
 use EugeneErg\Graphs\ValueObjects\Script\Paint;
 use EugeneErg\Graphs\ValueObjects\Script\Relax;
@@ -97,10 +96,10 @@ final readonly class StoryService
     private const int BUILT_FRAME = 2;
 
     public function __construct(
-        private MotionService $motion = new MotionService(),
+        private MotionService $motion,
+        private ScriptService $script,
+        private PlaceService $place,
         private int $targetFrames = 2,
-        private ScriptService $script = new ScriptService(),
-        private PlaceService $place = new PlaceService(),
     ) {
     }
 

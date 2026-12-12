@@ -40,7 +40,7 @@ use EugeneErg\Graphs\ValueObjects\StageKind;
  */
 final readonly class ScriptService
 {
-    public function __construct(private MotionService $motion = new MotionService())
+    public function __construct(private MotionService $motion)
     {
     }
 

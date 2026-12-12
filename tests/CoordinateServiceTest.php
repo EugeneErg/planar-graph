@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Tests;
 
-use EugeneErg\Graphs\Services\CoordinateService;
-use EugeneErg\Graphs\Services\GeometryService;
 use EugeneErg\Graphs\ValueObjects\Arc;
 use EugeneErg\Graphs\ValueObjects\Edge;
 use EugeneErg\Graphs\ValueObjects\GravityVertexes;
@@ -196,7 +194,7 @@ final class CoordinateServiceTest extends AbstractTestCase
     #[Group('perf')]
     public function testRelaxOfBigGraphIsFast(): void
     {
-        $service = new CoordinateService(new GeometryService(), 200);
+        $service = self::factory()->coordinate(200);
         [$outerEdge, $faces, $frames] = $this->relax('Big1');
 
         $start = microtime(true);
