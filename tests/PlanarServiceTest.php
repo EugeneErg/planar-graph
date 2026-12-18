@@ -11,6 +11,7 @@ use EugeneErg\Graphs\Exceptions\InvalidVertexValueException;
 use EugeneErg\Graphs\Exceptions\NotPlanarGraphException;
 use EugeneErg\Graphs\Services\RelaxationInterface;
 use EugeneErg\Graphs\ValueObjects\Edge;
+use EugeneErg\Graphs\ValueObjects\Graph;
 use EugeneErg\Graphs\ValueObjects\Point2D;
 use EugeneErg\Graphs\ValueObjects\ZeroSlice;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -141,6 +142,66 @@ final class PlanarServiceTest extends AbstractTestCase
         self::assertSame(0, self::countCrossings($connections, $coordinates));
         self::assertSame(array_keys($connections), array_keys($coordinates));
         self::assertGreaterThan(1.0, self::getMinVertexDistance($coordinates));
+    }
+
+    /**
+     * Набор граней — это укладка на сфере: граней ровно E − V + 2, и каждое
+     * ребро лежит ровно в двух. Рёбра считаются по самим граням, то есть
+     * вместе со связками склейки.
+     *
+     * @param array<int, array<int, true>> $connections
+     */
+    #[DataProvider('getFaceInvariantGraphs')]
+    public function testEveryEdgeLiesInExactlyTwoFaces(array $connections): void
+    {
+        $graphService = $this->getGraphService();
+        $component = $graphService->splitGraphOnDisconnected($graphService->createFromConnections($connections))[0] ?? null;
+        self::assertInstanceOf(Graph::class, $component);
+        // До вызова: параметры уходят по ссылке, и тип после него теряется.
+        $vertexCount = count($component->vertexes);
+        $slice = new SliceAggregate(new ZeroSlice());
+        $result = $this->runPrivateMethod([$this->getPlanarService(), 'getComponentFaces'], $component, $slice);
+        self::assertIsArray($result);
+        [$outer, $faces] = $result;
+        self::assertInstanceOf(Edge::class, $outer);
+        self::assertIsArray($faces);
+
+        $uses = [];
+
+        foreach ([$outer, ...$faces] as $face) {
+            self::assertInstanceOf(Edge::class, $face);
+            $walk = $face->vertexes;
+            $count = count($walk);
+
+            for ($i = 0; $i < $count; $i++) {
+                $a = $walk[$i];
+                $b = $walk[($i + 1) % $count];
+                $key = min($a, $b).'-'.max($a, $b);
+                $uses[$key] = ($uses[$key] ?? 0) + 1;
+            }
+        }
+
+        self::assertSame([], array_filter($uses, static fn (int $times): bool => $times !== 2), 'Рёбра не ровно в двух гранях.');
+        self::assertCount(count($uses) - $vertexCount + 2, [$outer, ...$faces]);
+    }
+
+    /**
+     * @return array<string, array{array<int, array<int, true>>}>
+     */
+    public static function getFaceInvariantGraphs(): array
+    {
+        return [
+            // Последняя грань 1-3-4 целиком из рёбер, уже бывших границей
+            // соседей: раньше она пропадала.
+            'K5 без ребра' => [self::edgesToConnections([[0, 1], [0, 2], [0, 3], [0, 4], [1, 2], [1, 3], [1, 4], [2, 4], [3, 4]])],
+            // Теряла три грани, и укладка падала с TypeError.
+            'триангуляция на 13 вершинах' => [self::edgesToConnections([[0, 3], [0, 5], [0, 6], [0, 9], [1, 2], [1, 5], [1, 7], [1, 9], [2, 7], [2, 9], [3, 4], [3, 5], [3, 6], [3, 9], [3, 10], [3, 11], [3, 12], [4, 5], [4, 7], [4, 9], [4, 10], [4, 12], [5, 6], [5, 7], [5, 9], [7, 9], [8, 10], [8, 11], [8, 12], [9, 12], [10, 11], [10, 12], [11, 12]])],
+            'звезда с хвостом' => [self::getStarWithTail()],
+            'Big1' => [self::getBig1()],
+            'Big2' => [self::getBig2()],
+            'семь на семь' => [self::getSevenBySeven()],
+            'треугольник в треугольнике в треугольнике' => [self::getTriangleInTriangleInTriangle()],
+        ];
     }
 
     /**
