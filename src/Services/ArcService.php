@@ -3,6 +3,7 @@
 namespace EugeneErg\Graphs\Services;
 
 use Closure;
+use EugeneErg\Graphs\Aggregates\ArcBuild;
 use EugeneErg\Graphs\Aggregates\Trace;
 use EugeneErg\Graphs\ValueObjects\Arc;
 use EugeneErg\Graphs\ValueObjects\Edge;
@@ -19,24 +20,22 @@ use LogicException;
 final readonly class ArcService
 {
     /**
+     * Раскладывает внутренние грани по дугам, начиная от внешней грани.
+     *
+     * Грань ложится, когда её путь заменяет участок текущей границы куска
+     * (`getReplacement`). Если ей не на что лечь — она откладывается
+     * («беда», `Trouble`) и ложится потом: либо её поглотит соседняя грань,
+     * либо, когда больше ничего не ложится, отложенные укладываются разом.
+     *
      * @param Edge[] $edges
-     * @param Edge $outerEdge
+     *
      * @return Arc[]
      */
     public function createArcs(array $edges, Edge $outerEdge, ?Trace $trace = null): array
     {
-        //var_dump($outerEdge, $edges);die;
-        /** @var Arc[] $arcs */
-        $arcs = [];
-        /** @var Trouble[] $troubleVertexes */
-        $troubleVertexes = [];
-        /** @var Trouble[][] $troubles */
-        $troubles = [];
-        $graphs = [new SubGraph($outerEdge, $edges)];
+        $state = new ArcBuild($outerEdge, $edges);
 
-        while ($graphs !== []) {
-            $graph = array_shift($graphs);
-
+        while (($graph = $state->nextGraph()) !== null) {
             do {
                 $found = 0;
                 /** @var Edge[] $nextEdges */
@@ -44,181 +43,16 @@ final readonly class ArcService
 
                 while ($graph->edges !== []) {
                     $edge = array_shift($graph->edges);
-                    $replacement = $this->getReplacement($graph->counter, $edge);
 
-                    if ($replacement === null) {
-                        $nextEdges[] = $edge;
-
-                        continue;
-                    }
-
-                    $found++;
-                    $replaced = $graph->counter->getVertexes($replacement->start, $replacement->length);
-                    $fromVertex = $replacement->firstVertex;
-                    $toVertex = $replacement->lastVertex;
-                    $prevCounter = $graph->counter;
-                    $graph->counter = $graph->counter->replace(
-                        $replacement->vertexes,
-                        $replacement->start,
-                        $replacement->length
-                    );
-
-                    if ($troubles !== []) {
-                        /** @var Trouble[] $selectTroubles */
-                        $selectTroubles = [];
-
-                        foreach ($replaced as $vertex) {
-                            if (isset($troubleVertexes[$vertex])) {
-                                $selectTroubles[$troubleVertexes[$vertex]->fromVertex] = $troubleVertexes[$vertex];
-                            }
-                        }
-
-                        /** @var Solution[][] $decisions */
-                        $decisions = [];
-
-                        foreach ($selectTroubles as $trouble) {
-                            $decisionObject = new Solution($trouble, $fromVertex, $toVertex);
-                            $decisions[$decisionObject->type->value][] = $decisionObject;
-                        }
-
-                        if ($this->isCircle($decisions)) {
-                            $graph->counter = $prevCounter;
-                            $found--;
-                            $nextEdges[] = $edge;
-
-                            continue;
-                        }
-
-                        if (isset($decisions[SolutionType::Embedding->value])) {
-                            $trouble = $decisions[SolutionType::Embedding->value][0]->trouble;
-
-                            for ($i = 1; $i < count($replaced) - 1; $i++) {
-                                unset($troubleVertexes[$replaced[$i]]);
-                            }
-
-                            for ($i = 1; $i < count($replacement->vertexes) - 1; $i++) {
-                                $troubleVertexes[$replacement->vertexes[$i]] = $trouble;
-                            }
-
-                            $this->embedded($trouble, $edge, $replacement);
-                            $this->tracePostpone($trace, $edge, $trouble);
-
-                            continue;
-                        }
-
-                        if (isset($decisions[SolutionType::Absorption->value])) {
-                            foreach ($decisions[SolutionType::Absorption->value] as $decision) {
-                                foreach ($decision->trouble->vertexes as $vertex) {
-                                    unset($troubleVertexes[$vertex]);
-                                }
-
-                                unset($troubles[$decision->trouble->fromVertex][$decision->trouble->toVertex]);
-
-                                if ($troubles[$decision->trouble->fromVertex] === []) {
-                                    unset($troubles[$decision->trouble->fromVertex]);
-                                }
-                            }
-
-                            $before = count($arcs);
-                            $graphs = array_merge($graphs, $this->applySolution(
-                                $decisions[SolutionType::Absorption->value],
-                                $replacement->vertexes,
-                                $arcs,
-                                $graph
-                            ));
-                            $this->traceArcs(
-                                $trace,
-                                StageKind::Absorb,
-                                [$edge, ...array_merge(...array_map(
-                                    static fn (Solution $solution): array => $solution->trouble->edges,
-                                    $decisions[SolutionType::Absorption->value],
-                                ))],
-                                $before,
-                                $arcs,
-                            );
-
-                            continue;
-                        }
-                    }
-
-                    //var_dump($replacement);die;
-
-                    if ($replacement->length === 2 || isset($troubles[$fromVertex][$toVertex])) {
-                        if (isset($troubles[$fromVertex][$toVertex])) {
-                            for ($i = 1; $i < count($replaced) - 1; $i++) {
-                                unset($troubleVertexes[$replaced[$i]]);
-                            }
-                        } else {
-                            $troubles[$fromVertex][$toVertex] = new Trouble(
-                                $replaced,
-                                $fromVertex,
-                                $toVertex
-                            );
-                        }
-
-                        $this->embedded($troubles[$fromVertex][$toVertex], $edge, $replacement);
-                        $this->tracePostpone($trace, $edge, $troubles[$fromVertex][$toVertex]);
-
-                        for ($i = 1; $i < count($replacement->vertexes) - 1; $i++) {
-                            $troubleVertexes[$replacement->vertexes[$i]] = $troubles[$fromVertex][$toVertex];
-                        }
+                    if ($this->placeEdge($state, $graph, $edge, $trace)) {
+                        $found++;
                     } else {
-                        //var_dump('p1', $replacement->vertexes);die;
-
-                        $arcs[] = new Arc(
-                            new GravityVertexes(...array_slice($replaced, count($replaced) >> 1, 1)),
-                            [$replacement->vertexes],
-                        );
-                        $this->traceArcs($trace, StageKind::Arc, [$edge], count($arcs) - 1, $arcs);
+                        $nextEdges[] = $edge;
                     }
                 }
 
                 if ($found === 0) {
-                    /** @var Trouble[] $decisions */
-                    $decisions = [];
-
-                    foreach ($graph->counter->vertexes as $vertex) {
-                        if (
-                            isset($troubleVertexes[$vertex])
-                            && ! isset($decisions[$troubleVertexes[$vertex]->fromVertex])
-                        ) {
-                            $trouble = $troubleVertexes[$vertex];
-                            $decisions[$trouble->fromVertex] = $trouble;
-                            unset($troubles[$trouble->fromVertex][$trouble->toVertex]);
-
-                            if ($troubles[$trouble->fromVertex] === []) {
-                                unset($troubles[$trouble->fromVertex]);
-                            }
-                        }
-                    }
-
-                    if ($decisions !== []) {
-                        $mainGravityVertexes = [];
-
-                        foreach ($graph->counter->vertexes as $vertex) {
-                            if (isset($troubleVertexes[$vertex])) {
-                                unset($troubleVertexes[$vertex]);
-                            } else {
-                                $mainGravityVertexes[] = $vertex;
-                            }
-                        }
-
-                        $before = count($arcs);
-                        $graphs = array_merge($graphs, $this->solutionTroubles(
-                            $decisions,
-                            $arcs,
-                            $mainGravityVertexes
-                        ));
-                        $this->traceArcs(
-                            $trace,
-                            StageKind::Merge,
-                            array_merge(...array_map(static fn (Trouble $trouble): array => $trouble->edges, array_values($decisions))),
-                            $before,
-                            $arcs,
-                        );
-                    } elseif (count($nextEdges) > 2) {
-                        throw new LogicException();
-                    }
+                    $this->placeStuck($state, $graph, $nextEdges, $trace);
                 }
 
                 $graph->edges = array_merge($graph->edges, $nextEdges);
@@ -227,10 +61,208 @@ final readonly class ArcService
 
         $trace?->add(
             StageKind::Order,
-            sprintf('Порядок полей определён: дуг — %d', count($arcs)),
+            sprintf('Порядок полей определён: дуг — %d', count($state->arcs)),
         );
 
-        return $arcs;
+        return $state->arcs;
+    }
+
+    /**
+     * Одна грань: ложится дугой, откладывается или разрешает отложенные.
+     * Ложь — грань пока лечь не может и пойдёт в следующий круг.
+     */
+    private function placeEdge(ArcBuild $state, SubGraph $graph, Edge $edge, ?Trace $trace): bool
+    {
+        $replacement = $this->getReplacement($graph->counter, $edge);
+
+        if ($replacement === null) {
+            return false;
+        }
+
+        $replaced = $graph->counter->getVertexes($replacement->start, $replacement->length);
+        $prevCounter = $graph->counter;
+        $graph->counter = $graph->counter->replace(
+            $replacement->vertexes,
+            $replacement->start,
+            $replacement->length,
+        );
+
+        if ($state->troubles !== []) {
+            $decisions = $this->getDecisions($state, $replaced, $replacement->firstVertex, $replacement->lastVertex);
+
+            if ($this->isCircle($decisions)) {
+                $graph->counter = $prevCounter;
+
+                return false;
+            }
+
+            if (isset($decisions[SolutionType::Embedding->value])) {
+                $trouble = $decisions[SolutionType::Embedding->value][0]->trouble;
+                $state->releaseInner($replaced);
+                $state->claimInner($replacement->vertexes, $trouble);
+                $this->embedded($trouble, $edge, $replacement);
+                $this->tracePostpone($trace, $edge, $trouble);
+
+                return true;
+            }
+
+            if (isset($decisions[SolutionType::Absorption->value])) {
+                $this->absorb($state, $graph, $edge, $replacement, $decisions[SolutionType::Absorption->value], $trace);
+
+                return true;
+            }
+        }
+
+        if ($replacement->length === 2 || isset($state->troubles[$replacement->firstVertex][$replacement->lastVertex])) {
+            $this->postpone($state, $edge, $replacement, $replaced, $trace);
+        } else {
+            $state->arcs[] = new Arc(
+                new GravityVertexes(...array_slice($replaced, count($replaced) >> 1, 1)),
+                [$replacement->vertexes],
+            );
+            $this->traceArcs($trace, StageKind::Arc, [$edge], count($state->arcs) - 1, $state->arcs);
+        }
+
+        return true;
+    }
+
+    /**
+     * Что делать с отложенными полями, задетыми новой гранью: по решению
+     * на каждое, сгруппировано по типу решения.
+     *
+     * @param int[] $replaced участок границы, который заменила грань
+     *
+     * @return Solution[][]
+     */
+    private function getDecisions(ArcBuild $state, array $replaced, int $fromVertex, int $toVertex): array
+    {
+        /** @var Trouble[] $selected */
+        $selected = [];
+
+        foreach ($replaced as $vertex) {
+            if (isset($state->troubleVertexes[$vertex])) {
+                $selected[$state->troubleVertexes[$vertex]->fromVertex] = $state->troubleVertexes[$vertex];
+            }
+        }
+
+        $decisions = [];
+
+        foreach ($selected as $trouble) {
+            $decision = new Solution($trouble, $fromVertex, $toVertex);
+            $decisions[$decision->type->value][] = $decision;
+        }
+
+        return $decisions;
+    }
+
+    /**
+     * Грань поглощает отложенные поля: они ложатся вместе с ней.
+     *
+     * @param Solution[] $solutions
+     */
+    private function absorb(
+        ArcBuild $state,
+        SubGraph $graph,
+        Edge $edge,
+        Replacement $replacement,
+        array $solutions,
+        ?Trace $trace,
+    ): void {
+        foreach ($solutions as $solution) {
+            foreach ($solution->trouble->vertexes as $vertex) {
+                unset($state->troubleVertexes[$vertex]);
+            }
+
+            $state->forget($solution->trouble);
+        }
+
+        $before = count($state->arcs);
+        $state->addGraphs($this->applySolution($solutions, $replacement->vertexes, $state->arcs, $graph));
+        $this->traceArcs(
+            $trace,
+            StageKind::Absorb,
+            [$edge, ...array_merge(...array_map(
+                static fn (Solution $solution): array => $solution->trouble->edges,
+                $solutions,
+            ))],
+            $before,
+            $state->arcs,
+        );
+    }
+
+    /**
+     * Грань пока не на что повесить: она откладывается вместе с участком
+     * границы, который заменила, или присоединяется к уже отложенному
+     * полю между теми же вершинами.
+     *
+     * @param int[] $replaced
+     */
+    private function postpone(ArcBuild $state, Edge $edge, Replacement $replacement, array $replaced, ?Trace $trace): void
+    {
+        $fromVertex = $replacement->firstVertex;
+        $toVertex = $replacement->lastVertex;
+
+        if (isset($state->troubles[$fromVertex][$toVertex])) {
+            $state->releaseInner($replaced);
+        } else {
+            $state->troubles[$fromVertex][$toVertex] = new Trouble($replaced, $fromVertex, $toVertex);
+        }
+
+        $trouble = $state->troubles[$fromVertex][$toVertex];
+        $this->embedded($trouble, $edge, $replacement);
+        $this->tracePostpone($trace, $edge, $trouble);
+        $state->claimInner($replacement->vertexes, $trouble);
+    }
+
+    /**
+     * За круг не легла ни одна грань: отложенные поля на границе куска
+     * укладываются разом, каждое — своим куском для дальнейшего разбора.
+     *
+     * @param Edge[] $nextEdges грани, которые так и не легли
+     */
+    private function placeStuck(ArcBuild $state, SubGraph $graph, array $nextEdges, ?Trace $trace): void
+    {
+        /** @var Trouble[] $decisions */
+        $decisions = [];
+
+        foreach ($graph->counter->vertexes as $vertex) {
+            if (
+                isset($state->troubleVertexes[$vertex])
+                && ! isset($decisions[$state->troubleVertexes[$vertex]->fromVertex])
+            ) {
+                $trouble = $state->troubleVertexes[$vertex];
+                $decisions[$trouble->fromVertex] = $trouble;
+                $state->forget($trouble);
+            }
+        }
+
+        if ($decisions === []) {
+            if (count($nextEdges) > 2) {
+                throw new LogicException('Грани не ложатся и отложить нечего.');
+            }
+
+            return;
+        }
+
+        $mainGravityVertexes = [];
+
+        foreach ($graph->counter->vertexes as $vertex) {
+            if (isset($state->troubleVertexes[$vertex])) {
+                unset($state->troubleVertexes[$vertex]);
+            } else {
+                $mainGravityVertexes[] = $vertex;
+            }
+        }
+
+        $before = count($state->arcs);
+        $state->addGraphs($this->solutionTroubles($decisions, $state->arcs, $mainGravityVertexes));
+        $this->traceArcs(
+            $trace,
+            StageKind::Merge,
+            array_merge(...array_map(static fn (Trouble $trouble): array => $trouble->edges, array_values($decisions))),
+            $before,
+            $state->arcs,
+        );
     }
 
     /**
@@ -447,7 +479,6 @@ final readonly class ArcService
 
             for ($i = 1; $i < count($replacement->vertexes) - 1; $i++) {
                 $trouble->trees[$replacement->vertexes[$i]] = $tree;
-                //V 0 throw new \Exception('new test keys!');
             }
         }
     }
@@ -482,10 +513,8 @@ final readonly class ArcService
                     }
 
                     if ($vertex === $parentVertex) {
-                        //V 4 throw new \Exception('new test keys!');
                         $parents[] = array_slice($tree->leftParents[$vertex], $parentPosition + 1);
                     } elseif (isset($tree->leftParents[$vertex])) {
-                        //V 4 throw new \Exception('new test keys!');
                         $parents[] = $tree->leftParents[$vertex];
                     }
                 }
@@ -505,9 +534,7 @@ final readonly class ArcService
         $parentLeftTree = null;
 
         while ($leftTree !== $rightTree) {
-            //V 0 throw new \Exception('new test keys!');
             if ($leftTree->level > $rightTree->level) {
-                //V 4 throw new \Exception('new test keys!');
                 $pos = $leftTree->getVertexPosition($leftVertex);
                 $closure(array_slice($leftTree->vertexes, $pos, -1), $leftTree, false, $parentLeftTree);
                 $leftVertex = $leftTree->vertexes[count($leftTree->vertexes) - 1];
@@ -544,7 +571,6 @@ final readonly class ArcService
         $result = [];
 
         while ($parent = array_shift($parents)) {
-            //V 4 throw new \Exception('new test keys!');
             $result[] = $parent->edges;
             $result[][] = $parent->edge;
 
@@ -570,8 +596,6 @@ final readonly class ArcService
      */
     private function applySolution(array $solutions, array $vertexes, array &$arcs, SubGraph $subGraph): array
     {
-        //var_dump($solutions, $vertexes, $arcs, $subGraph);die();
-
         $mainVertexes = [$vertexes];
         /** @var int[] $mainGravityVertexes */
         $mainGravityVertexes = [];
@@ -637,7 +661,6 @@ final readonly class ArcService
         $mainGravityVertexes[$last] = $last;
 
         foreach ($newArcs as $arc) {
-            //var_dump('p2', array_filter($arc, fn (array $subArc) => $subArc !== []));die;
             $arcs[] = new Arc(
                 new GravityVertexes(...$mainGravityVertexes),
                 array_values(array_filter($arc, fn (array $subArc) => $subArc !== [])),
@@ -686,7 +709,6 @@ final readonly class ArcService
         $result = [];
 
         foreach ($troubles as $trouble) {
-            //var_dump('p2', $trouble->vertexes);die;
             $arcs[] = new Arc(new GravityVertexes(...$mainGravityVertexes), [$trouble->vertexes]);
             $result[] = new SubGraph(new Edge($trouble->vertexes), $trouble->edges);
         }
