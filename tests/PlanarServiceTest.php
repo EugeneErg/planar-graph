@@ -197,6 +197,7 @@ final class PlanarServiceTest extends AbstractTestCase
             // Теряла три грани, и укладка падала с TypeError.
             'триангуляция на 13 вершинах' => [self::edgesToConnections([[0, 3], [0, 5], [0, 6], [0, 9], [1, 2], [1, 5], [1, 7], [1, 9], [2, 7], [2, 9], [3, 4], [3, 5], [3, 6], [3, 9], [3, 10], [3, 11], [3, 12], [4, 5], [4, 7], [4, 9], [4, 10], [4, 12], [5, 6], [5, 7], [5, 9], [7, 9], [8, 10], [8, 11], [8, 12], [9, 12], [10, 11], [10, 12], [11, 12]])],
             'звезда с хвостом' => [self::getStarWithTail()],
+            'развилка' => [self::getForkedTree()],
             'Big1' => [self::getBig1()],
             'Big2' => [self::getBig2()],
             'семь на семь' => [self::getSevenBySeven()],
@@ -205,12 +206,13 @@ final class PlanarServiceTest extends AbstractTestCase
     }
 
     /**
-     * Дерево, на котором раньше падала укладка: точка сочленения с тремя
-     * ветвями попадала в список сочленений трижды.
+     * Деревья, на которых раньше падала укладка.
+     *
+     * @param array<int, array<int, true>> $connections
      */
-    public function testTreeWithManyBranchesOnOneVertexIsLaidOut(): void
+    #[DataProvider('getTreesThatUsedToFail')]
+    public function testTreeIsLaidOut(array $connections): void
     {
-        $connections = self::getStarWithTail();
         $layout = $this->layout($connections);
 
         $placed = array_keys($layout);
@@ -218,6 +220,19 @@ final class PlanarServiceTest extends AbstractTestCase
 
         self::assertSame(array_keys($connections), $placed, 'У каждой вершины должна быть координата.');
         self::assertSame(0, self::countCrossings($connections, $layout));
+    }
+
+    /**
+     * @return array<string, array{array<int, array<int, true>>}>
+     */
+    public static function getTreesThatUsedToFail(): array
+    {
+        return [
+            // Точка сочленения с тремя ветвями попадала в список трижды.
+            'звезда с хвостом' => [self::getStarWithTail()],
+            // Соседние куски при разрезании получали один цвет заливки.
+            'развилка' => [self::getForkedTree()],
+        ];
     }
 
     /**

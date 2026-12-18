@@ -74,4 +74,43 @@ final class TreeServiceTest extends AbstractTestCase
             ],
         ];
     }
+
+    /**
+     * Ветви — ровно двусвязные компоненты графа: у дерева каждая ветвь —
+     * одно ребро. Ни лишних вершин, ни ветвей, которых в графе нет.
+     *
+     * @param array<int, array<int, true>> $connections
+     * @param list<list<int>> $expected вершины каждой ветви, по возрастанию
+     *
+     * @throws InvalidConnectionException
+     * @throws InvalidVertexValueException
+     */
+    #[DataProvider('getBranchesData')]
+    public function testBranchesAreBiconnectedComponents(array $connections, array $expected): void
+    {
+        $graph = $this->getGraphService()->createFromConnections($connections);
+        $tree = $this->getTreeService()->fromConnectionGraph(new ArticulationVertexesAggregate($graph));
+        $actual = [];
+
+        foreach ($tree->branches as $branch) {
+            $vertexes = $branch->getVertexes();
+            sort($vertexes);
+            $actual[] = $vertexes;
+        }
+
+        sort($actual);
+
+        self::assertSame($expected, $actual);
+    }
+
+    /**
+     * @return array<string, array{array<int, array<int, true>>, list<list<int>>}>
+     */
+    public static function getBranchesData(): array
+    {
+        return [
+            'звезда с хвостом' => [self::getStarWithTail(), [[0, 3], [1, 5], [2, 5], [3, 5], [4, 5]]],
+            'развилка' => [self::getForkedTree(), [[0, 5], [0, 6], [1, 5], [2, 4], [2, 5], [3, 4]]],
+        ];
+    }
 }

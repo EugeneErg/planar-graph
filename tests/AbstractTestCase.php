@@ -367,6 +367,26 @@ abstract class AbstractTestCase extends TestCase
     }
 
     /**
+     * Дерево на 7 вершинах: 5 держит 0, 1, 2; на 0 висит 6, на 2 — цепочка 2–4–3.
+     * Раньше разрезание по точкам сочленения давало ветвь 5–0–6–2, которой
+     * в графе нет: куски {0, 6} и {2, 4, 3} получали один цвет заливки.
+     *
+     * @return array<int, array<int, true>>
+     */
+    protected static function getForkedTree(): array
+    {
+        return [
+            0 => [5 => true, 6 => true],
+            1 => [5 => true],
+            2 => [4 => true, 5 => true],
+            3 => [4 => true],
+            4 => [2 => true, 3 => true],
+            5 => [0 => true, 1 => true, 2 => true],
+            6 => [0 => true],
+        ];
+    }
+
+    /**
      * @return array<int, array<int, true>>
      */
     protected static function getBig1(int $shift = 0): array
