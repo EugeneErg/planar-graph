@@ -41,7 +41,8 @@ readonly class TreeService
             $articulationVertexes,
         );
         $result = [];
-        $this->split($articulationVertexes, new Canvas($articulationVertexesAggregate->graph), $result, trace: $trace);
+        $lastColor = 0;
+        $this->split($articulationVertexes, new Canvas($articulationVertexesAggregate->graph), $result, $lastColor, trace: $trace);
         /** @var DirectionGraph[] $branches */
         $branches = array_map(
             fn (array $vertexes) => $this->graphService->createSubGraph($directionGraph, $vertexes),
@@ -85,15 +86,20 @@ readonly class TreeService
     /**
      * @param int[] $articulationVertex
      * @param array<int, int[]> $result найденные ветви: вершины каждой
+     * @param int $lastColor последний выданный цвет — общий на весь проход:
+     *                       если каждый уровень рекурсии считает цвета от
+     *                       цвета своего куска, соседние куски получают один
+     *                       цвет, и заливка перетекает из одного в другой
+     * @param int $maxColor цвет куска, который сейчас режут
      */
     private function split(
         array &$articulationVertex,
         Canvas $canvas,
         array &$result,
+        int &$lastColor,
         int $maxColor = 0,
         ?Trace $trace = null,
     ): bool {
-        $color = $maxColor;
         $hasResult = false;
 
         foreach ($articulationVertex as $pos => $vertexA) {
@@ -109,7 +115,8 @@ readonly class TreeService
                 }
 
                 $hasResult = true;
-                $this->canvasService->setPixels($canvas, [$vertexA], ++$color);
+                $color = ++$lastColor;
+                $this->canvasService->setPixels($canvas, [$vertexA], $color);
                 // Точка сочленения перекрашена — значит, заперта: краска через
                 // неё не пройдёт, и заливка из соседа накроет ровно одну ветвь.
                 // Без этого кадра непонятно, почему заливка вдруг встала.
@@ -122,7 +129,7 @@ readonly class TreeService
                 $vertexes = $this->canvasService->fill($canvas, $vertexB, $color, $trace);
                 $vertexes[] = $vertexA;
 
-                if (! $this->split($articulationVertex, $canvas, $result, $color, $trace)) {
+                if (! $this->split($articulationVertex, $canvas, $result, $lastColor, $color, $trace)) {
                     $result[] = $vertexes;
                     $trace?->add(
                         StageKind::Branch,
