@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Tests;
 
-use EugeneErg\Graphs\Aggregates\SliceAggregate;
 use EugeneErg\Graphs\Aggregates\Trace;
 use EugeneErg\Graphs\Services\InstructionService;
 use EugeneErg\Graphs\ValueObjects\Instruction\Contour;
@@ -16,7 +15,6 @@ use EugeneErg\Graphs\ValueObjects\Instruction\Tie;
 use EugeneErg\Graphs\ValueObjects\Instruction\Remain;
 use EugeneErg\Graphs\ValueObjects\Instruction\Step;
 use EugeneErg\Graphs\ValueObjects\StageKind;
-use EugeneErg\Graphs\ValueObjects\ZeroSlice;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
@@ -377,8 +375,7 @@ final class InstructionServiceTest extends AbstractTestCase
      */
     private function buildWithTrace(array $connections): array
     {
-        $trace = new Trace();
-        $this->getPlanarService()->connectionsToFrames($connections, new SliceAggregate(new ZeroSlice()), 100.0, $trace);
+        $trace = $this->built($connections)[1];
 
         return [(new InstructionService())->build($trace, $connections), $trace];
     }

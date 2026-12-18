@@ -168,7 +168,11 @@ final class PlanarServiceTest extends AbstractTestCase
     {
         $connections = self::getBig1();
 
-        self::assertEquals($this->layout($connections), $this->layout($connections));
+        // Мимо кэша: построение должно повториться, а не вспомниться.
+        $build = fn (): array => $this->getPlanarService()->connectionsToCoordinates($connections, new SliceAggregate(new ZeroSlice()));
+
+        self::assertEquals($build(), $build());
+        self::assertEquals($build(), $this->layout($connections), 'Кадры с журналом и без него разошлись.');
     }
 
     /**
@@ -255,7 +259,9 @@ final class PlanarServiceTest extends AbstractTestCase
      */
     private function layout(array $connections): array
     {
-        return $this->getPlanarService()->connectionsToCoordinates($connections, new SliceAggregate(new ZeroSlice()));
+        $frames = $this->frames($connections);
+
+        return $frames[count($frames) - 1];
     }
 
     /**
@@ -265,7 +271,7 @@ final class PlanarServiceTest extends AbstractTestCase
      */
     private function frames(array $connections): array
     {
-        return $this->getPlanarService()->connectionsToFrames($connections, new SliceAggregate(new ZeroSlice()));
+        return $this->built($connections)[0];
     }
 
     /**

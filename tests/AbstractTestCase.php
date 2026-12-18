@@ -9,6 +9,7 @@ use EugeneErg\Graphs\Aggregates\SliceAggregate;
 use EugeneErg\Graphs\Exceptions\InvalidConnectionException;
 use EugeneErg\Graphs\Exceptions\InvalidVertexValueException;
 use EugeneErg\Graphs\PlanarServiceFactory;
+use EugeneErg\Graphs\Aggregates\Trace;
 use EugeneErg\Graphs\Services\ArcService;
 use EugeneErg\Graphs\Services\CanvasService;
 use EugeneErg\Graphs\Services\CoordinateService;
@@ -33,9 +34,41 @@ use ReflectionMethod;
 
 abstract class AbstractTestCase extends TestCase
 {
+    /** @var array<string, array{array<int, array<int, Point2D>>, Trace}> */
+    private static array $built = [];
+
     protected static function factory(): PlanarServiceFactory
     {
         return new PlanarServiceFactory();
+    }
+
+    /**
+     * Кадры укладки вместе с журналом шагов. Построение детерминировано
+     * и дорогое (на больших фикстурах — секунды), а почти каждый тест
+     * начинает с него, поэтому один граф строится один раз за прогон.
+     * Журнал после построения только читают. Тесты на детерминизм сюда
+     * не ходят: они строят дважды сами.
+     *
+     * @param array<int, array<int, true>> $connections
+     *
+     * @return array{array<int, array<int, Point2D>>, Trace}
+     */
+    protected function built(array $connections): array
+    {
+        return self::$built[serialize($connections)] ??= $this->buildFresh($connections);
+    }
+
+    /**
+     * @param array<int, array<int, true>> $connections
+     *
+     * @return array{array<int, array<int, Point2D>>, Trace}
+     */
+    private function buildFresh(array $connections): array
+    {
+        $trace = new Trace();
+        $frames = $this->getPlanarService()->connectionsToFrames($connections, new SliceAggregate(new ZeroSlice()), 100.0, $trace);
+
+        return [$frames, $trace];
     }
 
     protected function getCanvasService(): CanvasService
