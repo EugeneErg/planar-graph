@@ -47,6 +47,12 @@ final class ArticulationVertexesAggregateTest extends AbstractTestCase
                 self::getThreeLines(),
                 [1, 2],
             ],
+            // На вершине 5 висят три ветви: условие Тарьяна срабатывает
+            // трижды, а записать её надо один раз.
+            'star with a tail' => [
+                self::getStarWithTail(),
+                [3, 5],
+            ],
         ];
     }
 }
