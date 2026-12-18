@@ -6,6 +6,8 @@ namespace EugeneErg\Graphs\Services;
 
 use EugeneErg\Graphs\Aggregates\ArticulationVertexesAggregate;
 use EugeneErg\Graphs\Aggregates\SliceAggregate;
+use EugeneErg\Graphs\Exceptions\IncompatibleConstraintException;
+use EugeneErg\Graphs\ValueObjects\Constraint\OuterFace;
 use EugeneErg\Graphs\Aggregates\Trace;
 use EugeneErg\Graphs\Exceptions\InvalidConnectionException;
 use EugeneErg\Graphs\Exceptions\InvalidVertexValueException;
@@ -55,11 +57,16 @@ readonly class PlanarService
      * @throws InvalidConnectionException
      * @throws InvalidVertexValueException
      * @throws NotPlanarGraphException
+     * @throws IncompatibleConstraintException
      * @throws Exception
      */
-    public function connectionsToCoordinates(array $connections, SliceAggregate $sliceAggregate, float $radius = 100.0): array
-    {
-        $frames = $this->connectionsToFrames($connections, $sliceAggregate, $radius);
+    public function connectionsToCoordinates(
+        array $connections,
+        SliceAggregate $sliceAggregate,
+        float $radius = 100.0,
+        ?OuterFace $outerFace = null,
+    ): array {
+        $frames = $this->connectionsToFrames($connections, $sliceAggregate, $radius, outerFace: $outerFace);
 
         return $frames[count($frames) - 1];
     }
@@ -75,6 +82,7 @@ readonly class PlanarService
      * @throws InvalidConnectionException
      * @throws InvalidVertexValueException
      * @throws NotPlanarGraphException
+     * @throws IncompatibleConstraintException
      * @throws Exception
      */
     public function connectionsToFrames(
@@ -82,6 +90,7 @@ readonly class PlanarService
         SliceAggregate $sliceAggregate,
         float $radius = 100.0,
         ?Trace $trace = null,
+        ?OuterFace $outerFace = null,
     ): array {
         $graph = $this->graphService->createFromConnections($connections);
         $trace?->add(StageKind::Graph, sprintf('Граф: вершин — %d, рёбер — %d', count($connections), $this->countEdges($connections)));
@@ -92,8 +101,16 @@ readonly class PlanarService
         // рассказ скачет между разбором одного куска и сборкой другого.
         $parts = [];
 
-        foreach ($this->graphService->splitGraphOnDisconnected($graph, $trace) as $subGraph) {
-            $parts[] = $this->getComponentFaces($subGraph, $sliceAggregate, $trace);
+        $subGraphs = $this->graphService->splitGraphOnDisconnected($graph, $trace);
+        $this->checkOuterFaceComponent($outerFace, $subGraphs);
+
+        foreach ($subGraphs as $subGraph) {
+            $parts[] = $this->getComponentFaces(
+                $subGraph,
+                $sliceAggregate,
+                $trace,
+                $outerFace?->isWithin($subGraph->vertexes) === true ? $outerFace : null,
+            );
         }
 
         $components = [];
@@ -175,8 +192,12 @@ readonly class PlanarService
      *
      * @throws Exception
      */
-    private function getComponentFaces(Graph $subGraph, SliceAggregate $sliceAggregate, ?Trace $trace = null): ?array
-    {
+    private function getComponentFaces(
+        Graph $subGraph,
+        SliceAggregate $sliceAggregate,
+        ?Trace $trace = null,
+        ?OuterFace $outerFace = null,
+    ): ?array {
         $tree = $this->treeService->fromConnectionGraph(new ArticulationVertexesAggregate($subGraph), $trace);
         $faces = $this->treeToFaces($tree, $sliceAggregate, $trace);
 
@@ -185,7 +206,9 @@ readonly class PlanarService
         // остаётся остальным вершинам.
         uasort($faces, static fn (Edge $a, Edge $b): int => count($b->vertexes) <=> count($a->vertexes));
 
-        $outerKey = $sliceAggregate->getKey($faces);
+        $outerKey = $outerFace === null
+            ? $sliceAggregate->getKey($faces)
+            : $this->getOuterFaceKey($outerFace, $faces);
 
         if ($outerKey === null) {
             return null;
@@ -207,6 +230,61 @@ readonly class PlanarService
         );
 
         return [$outerEdge, $faces];
+    }
+
+    /**
+     * Поле, заданное пользователем, должно лежать в одном связном куске:
+     * у каждого куска своя плоскость, и общего поля у них нет.
+     *
+     * @param Graph[] $subGraphs
+     *
+     * @throws IncompatibleConstraintException
+     */
+    private function checkOuterFaceComponent(?OuterFace $outerFace, array $subGraphs): void
+    {
+        if ($outerFace === null) {
+            return;
+        }
+
+        foreach ($subGraphs as $subGraph) {
+            if ($outerFace->isWithin($subGraph->vertexes)) {
+                return;
+            }
+        }
+
+        $touched = array_filter($subGraphs, static fn (Graph $graph): bool => $outerFace->touches($graph->vertexes));
+
+        throw new IncompatibleConstraintException(match (count($touched)) {
+            0 => sprintf('Поле %s: таких вершин в графе нет.', $outerFace->describe()),
+            1 => sprintf('Поле %s: не все его вершины есть в графе.', $outerFace->describe()),
+            default => sprintf(
+                'Поле %s: его вершины лежат в разных несвязных кусках графа, а у каждого куска своя плоскость.',
+                $outerFace->describe(),
+            ),
+        });
+    }
+
+    /**
+     * Грань, совпадающая с полем пользователя. Если такой нет, сообщение
+     * перечисляет грани, которые есть: из них и можно выбирать.
+     *
+     * @param Edge[] $faces
+     *
+     * @throws IncompatibleConstraintException
+     */
+    private function getOuterFaceKey(OuterFace $outerFace, array $faces): int|string
+    {
+        foreach ($faces as $key => $face) {
+            if ($outerFace->matches($face)) {
+                return $key;
+            }
+        }
+
+        throw new IncompatibleConstraintException(sprintf(
+            'Поле %s не грань укладки. Грани: %s.',
+            $outerFace->describe(),
+            implode('; ', array_map(static fn (Edge $face): string => implode('-', $face->vertexes), $faces)),
+        ));
     }
 
     /**

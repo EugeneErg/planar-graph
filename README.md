@@ -100,6 +100,21 @@ $points = $factory->create()->connectionsToCoordinates($connections, new SliceAg
 `ConstSlice` повторяет ранее найденный путь. Так перебираются разные укладки
 одного и того же графа.
 
+Внешнее поле можно назвать самому — обходом его вершин, с любой вершины
+и в любую сторону:
+
+```php
+$points = $factory->create()->connectionsToCoordinates(
+    $connections,
+    new SliceAggregate(new ZeroSlice()),
+    outerFace: new OuterFace([4, 5, 8, 7]),
+);
+```
+
+Если такого поля нет, бросается `IncompatibleConstraintException`, и в
+сообщении сказано почему: вершин нет в графе, они в разных несвязных
+кусках или такой грани в укладке нет — тогда перечислены грани, которые есть.
+
 ## Как это работает
 
 1. Граф разбивается на связные куски, каждый кусок — на двусвязные ветви.
