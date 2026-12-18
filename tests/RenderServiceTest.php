@@ -4,12 +4,9 @@ declare(strict_types=1);
 
 namespace Tests;
 
-use EugeneErg\Graphs\Aggregates\SliceAggregate;
-use EugeneErg\Graphs\Aggregates\Trace;
 use EugeneErg\Graphs\Services\InstructionService;
 use EugeneErg\Graphs\Services\RenderService;
 use EugeneErg\Graphs\ValueObjects\Scene;
-use EugeneErg\Graphs\ValueObjects\ZeroSlice;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
@@ -17,6 +14,9 @@ use PHPUnit\Framework\Attributes\DataProvider;
  */
 final class RenderServiceTest extends AbstractTestCase
 {
+    /** @var array<string, Scene[]> */
+    private static array $rendered = [];
+
     /**
      * Ничего не появляется из ниоткуда: и шары, и палки — те же во всех
      * кадрах. Раздвоенное до разреза лежит поверх того, от чего раздвоится.
@@ -104,8 +104,19 @@ final class RenderServiceTest extends AbstractTestCase
      */
     private function render(array $connections): array
     {
-        $trace = new Trace();
-        $frames = $this->getPlanarService()->connectionsToFrames($connections, new SliceAggregate(new ZeroSlice()), 100.0, $trace);
+        // Раскладка и рендер детерминированы и на крупных графах идут
+        // десятки секунд, а каждый граф проверяют несколько тестов.
+        return self::$rendered[serialize($connections)] ??= $this->renderFresh($connections);
+    }
+
+    /**
+     * @param array<int, array<int, true>> $connections
+     *
+     * @return Scene[]
+     */
+    private function renderFresh(array $connections): array
+    {
+        [$frames, $trace] = $this->built($connections);
         $instruction = (new InstructionService())->build($trace, $connections);
         $geometry = self::factory()->arenaGeometry();
 

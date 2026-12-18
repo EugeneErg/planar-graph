@@ -4,10 +4,8 @@ declare(strict_types=1);
 
 namespace Tests;
 
-use EugeneErg\Graphs\Aggregates\SliceAggregate;
 use EugeneErg\Graphs\Services\MotionService;
 use EugeneErg\Graphs\ValueObjects\Point2D;
-use EugeneErg\Graphs\ValueObjects\ZeroSlice;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
@@ -155,7 +153,7 @@ final class MotionServiceTest extends AbstractTestCase
     public function testEveryShownTransitionIsPlanar(array $connections): void
     {
         $service = $this->service();
-        $frames = $this->getPlanarService()->connectionsToFrames($connections, new SliceAggregate(new ZeroSlice()));
+        $frames = $this->built($connections)[0];
         $edges = $service->getEdges($connections);
 
         // Первые два кадра — распутывание клубка, там пересечения и должны быть.

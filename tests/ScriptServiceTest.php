@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Tests;
 
-use EugeneErg\Graphs\Aggregates\SliceAggregate;
-use EugeneErg\Graphs\Aggregates\Trace;
 use EugeneErg\Graphs\ValueObjects\Piece;
 use EugeneErg\Graphs\ValueObjects\Scene;
 use EugeneErg\Graphs\ValueObjects\Script\Aside;
@@ -21,7 +19,6 @@ use EugeneErg\Graphs\ValueObjects\Script\Show;
 use EugeneErg\Graphs\ValueObjects\Script\Step;
 use EugeneErg\Graphs\ValueObjects\Script\Tie;
 use EugeneErg\Graphs\ValueObjects\StageKind;
-use EugeneErg\Graphs\ValueObjects\ZeroSlice;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
@@ -178,13 +175,7 @@ final class ScriptServiceTest extends AbstractTestCase
     #[DataProvider('getGraphs')]
     public function testCutBranchesAreTheOnesTheAlgorithmFound(array $connections): void
     {
-        $trace = new Trace();
-        $this->getPlanarService()->connectionsToFrames(
-            $connections,
-            new SliceAggregate(new ZeroSlice()),
-            100.0,
-            $trace,
-        );
+        $trace = $this->built($connections)[1];
         $found = [];
 
         foreach ($trace->getStages() as $stage) {
@@ -575,14 +566,6 @@ final class ScriptServiceTest extends AbstractTestCase
      */
     private function compile(array $connections): Script
     {
-        $trace = new Trace();
-        $this->getPlanarService()->connectionsToFrames(
-            $connections,
-            new SliceAggregate(new ZeroSlice()),
-            100.0,
-            $trace,
-        );
-
-        return self::factory()->script()->compile($trace, $connections);
+        return self::factory()->script()->compile($this->built($connections)[1], $connections);
     }
 }

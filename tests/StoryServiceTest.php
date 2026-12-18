@@ -4,13 +4,11 @@ declare(strict_types=1);
 
 namespace Tests;
 
-use EugeneErg\Graphs\Aggregates\SliceAggregate;
 use EugeneErg\Graphs\Aggregates\Trace;
 use EugeneErg\Graphs\ValueObjects\Point2D;
 use EugeneErg\Graphs\ValueObjects\Scene;
 use EugeneErg\Graphs\ValueObjects\Stage;
 use EugeneErg\Graphs\ValueObjects\StageKind;
-use EugeneErg\Graphs\ValueObjects\ZeroSlice;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
@@ -1182,13 +1180,7 @@ final class StoryServiceTest extends AbstractTestCase
      */
     private function trace(array $connections): array
     {
-        $trace = new Trace();
-        $frames = $this->getPlanarService()->connectionsToFrames(
-            $connections,
-            new SliceAggregate(new ZeroSlice()),
-            100.0,
-            $trace,
-        );
+        [$frames, $trace] = $this->built($connections);
 
         return [$trace, $frames, $connections];
     }
