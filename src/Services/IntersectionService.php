@@ -182,31 +182,52 @@ readonly class IntersectionService
      */
     private function isConflicted(array $connectionsA, array $connectionsB, array $path): bool
     {
-        $can = 0;
-        $step = 0;
+        // Точки крепления A делят обход на дуги, концы дуг — сами точки.
+        // Кусок B помещается по ту же сторону, что и A, только если все его
+        // точки лежат на одной такой дуге. Раньше это считал автомат по
+        // проходу обхода, и он ошибался, когда обход начинался с общей
+        // точки: A в 0, 1, 2 и B в 0, 3 объявлялись несовместимыми, хотя B
+        // целиком лежит на дуге 2…0. Планарный граф выходил непланарным.
+        $positionsA = [];
+        $positionsB = [];
 
-        foreach ($path as $vertex) {
-            $aIsConnected = $connectionsA[$vertex] ?? false;
-            $bIsConnected = $connectionsB[$vertex] ?? false;
-
-            if (! $aIsConnected && ! $bIsConnected) {
-                continue;
+        foreach ($path as $position => $vertex) {
+            if ($connectionsA[$vertex] ?? false) {
+                $positionsA[] = $position;
             }
 
-            if (! $can) {
-                $can = 3 - (int) $aIsConnected - ($bIsConnected ? 2 : 0);
-                $step += $can === 0;
-            } elseif ($step === 1) {
-                $step += ($can === 1 && $bIsConnected) || ($can === 2 && $aIsConnected);
-            } else {
-                $step += ($can === 1 && $aIsConnected) || ($can === 2 && $bIsConnected);
-            }
-
-            if ($step === 3) {
-                return true;
+            if ($connectionsB[$vertex] ?? false) {
+                $positionsB[] = $position;
             }
         }
 
-        return false;
+        $count = count($positionsA);
+
+        if ($count === 0) {
+            return false;
+        }
+
+        $length = count($path);
+
+        for ($i = 0; $i < $count; $i++) {
+            $from = $positionsA[$i];
+            // Длина дуги от этой точки A до следующей по обходу.
+            $arc = (($positionsA[($i + 1) % $count] - $from + $length - 1) % $length) + 1;
+            $fits = true;
+
+            foreach ($positionsB as $position) {
+                if (($position - $from + $length) % $length > $arc) {
+                    $fits = false;
+
+                    break;
+                }
+            }
+
+            if ($fits) {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

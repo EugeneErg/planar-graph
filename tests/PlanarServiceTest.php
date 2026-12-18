@@ -198,6 +198,7 @@ final class PlanarServiceTest extends AbstractTestCase
             'триангуляция на 13 вершинах' => [self::edgesToConnections([[0, 3], [0, 5], [0, 6], [0, 9], [1, 2], [1, 5], [1, 7], [1, 9], [2, 7], [2, 9], [3, 4], [3, 5], [3, 6], [3, 9], [3, 10], [3, 11], [3, 12], [4, 5], [4, 7], [4, 9], [4, 10], [4, 12], [5, 6], [5, 7], [5, 9], [7, 9], [8, 10], [8, 11], [8, 12], [9, 12], [10, 11], [10, 12], [11, 12]])],
             'звезда с хвостом' => [self::getStarWithTail()],
             'развилка' => [self::getForkedTree()],
+            'общая точка в начале обхода' => [self::edgesToConnections([[0, 1], [0, 2], [0, 3], [0, 4], [0, 8], [1, 3], [1, 6], [2, 4], [2, 6], [3, 5], [3, 6], [3, 7], [4, 5], [4, 6], [4, 7], [6, 8]])],
             'Big1' => [self::getBig1()],
             'Big2' => [self::getBig2()],
             'семь на семь' => [self::getSevenBySeven()],
@@ -206,32 +207,37 @@ final class PlanarServiceTest extends AbstractTestCase
     }
 
     /**
-     * Деревья, на которых раньше падала укладка.
+     * Графы, на которых раньше падала укладка.
      *
      * @param array<int, array<int, true>> $connections
      */
-    #[DataProvider('getTreesThatUsedToFail')]
-    public function testTreeIsLaidOut(array $connections): void
+    #[DataProvider('getGraphsThatUsedToFail')]
+    public function testGraphThatUsedToFailIsLaidOut(array $connections): void
     {
         $layout = $this->layout($connections);
 
         $placed = array_keys($layout);
         sort($placed);
+        $vertexes = array_keys($connections);
+        sort($vertexes);
 
-        self::assertSame(array_keys($connections), $placed, 'У каждой вершины должна быть координата.');
+        self::assertSame($vertexes, $placed, 'У каждой вершины должна быть координата.');
         self::assertSame(0, self::countCrossings($connections, $layout));
     }
 
     /**
      * @return array<string, array{array<int, array<int, true>>}>
      */
-    public static function getTreesThatUsedToFail(): array
+    public static function getGraphsThatUsedToFail(): array
     {
         return [
             // Точка сочленения с тремя ветвями попадала в список трижды.
             'звезда с хвостом' => [self::getStarWithTail()],
             // Соседние куски при разрезании получали один цвет заливки.
             'развилка' => [self::getForkedTree()],
+            // Двусвязный и планарный, но объявлялся непланарным: два куска
+            // с общей точкой в начале обхода считались несовместимыми.
+            'общая точка в начале обхода' => [self::edgesToConnections([[0, 1], [0, 2], [0, 3], [0, 4], [0, 8], [1, 3], [1, 6], [2, 4], [2, 6], [3, 5], [3, 6], [3, 7], [4, 5], [4, 6], [4, 7], [6, 8]])],
         ];
     }
 
