@@ -47,8 +47,12 @@ readonly class EdgeService
         $outerVertexes = array_fill_keys($hasOuter ? $outerEdge : [$branch->getVertex($edgeVertexesKey)], true);
         $resultChildren = [];
         $first = ! $hasOuter;
+        // Сначала поля вырезаются по нетронутым рёбрам (значение 1). Когда
+        // их не осталось, рёбра, вошедшие в одну грань (значение 2), лежат
+        // замкнутыми контурами: один — внешний, остальные — грани, у которых
+        // все рёбра уже служили границей соседей. Забирать надо все контуры,
+        // а не первый: иначе такие грани пропадают.
         $needOuter = false;
-        $finish = false;
 
         do {
             foreach ($edgeVertexes as $vertexA => $v) {
@@ -59,11 +63,7 @@ readonly class EdgeService
                         continue;
                     }
 
-                    if ($needOuter) {
-                        $finish = true;
-                    }
-
-                    $path = $this->findShortEdge($branch, $vertexA, $vertexB, $first || $finish);
+                    $path = $this->findShortEdge($branch, $vertexA, $vertexB, $first || $needOuter);
 
                     if ($path === null) {
                         throw new NotPlanarGraphException();
@@ -107,9 +107,8 @@ readonly class EdgeService
                         }
                     } elseif ($outerEdge === []) {
                         $outerEdge = $path;
-                        $hasOuter = true;
                     } else {
-                        throw new NotPlanarGraphException();
+                        $resultChildren[] = new TreeEdge(new Edge($path));
                     }
 
                     foreach ($path as $vertex) {
@@ -118,15 +117,23 @@ readonly class EdgeService
 
                     $branch->replaceConnection($this->pathToOuterConnection($path, $branch));
                     $branch->replaceConnection($this->disconnectVertexes($innerVertexes, $branch));
-                    $edgeVertexes = array_replace($edgeVertexes, $flipPath);
+                    // Контуры могут лежать где угодно, поэтому после каждого
+                    // найденного контура обходим снова все вершины.
+                    $edgeVertexes = $needOuter
+                        ? array_flip($branch->vertexes)
+                        : array_replace($edgeVertexes, $flipPath);
 
                     continue 3;
                 }
             }
 
+            if ($needOuter) {
+                break;
+            }
+
             $edgeVertexes = array_flip($branch->vertexes);
             $needOuter = true;
-        } while (! $finish);
+        } while (true);
 
         if ($outerEdge === []) {
             throw new NotPlanarGraphException();
