@@ -40,7 +40,18 @@ readonly class VertexService
     public function mergeTree(array $vertexes, DirectionGraph $treeGraph, SliceAggregate $slice, ?Trace $trace = null): array
     {
         if ($treeGraph->vertexes === []) {
-            return $vertexes[0];
+            $edges = $vertexes[0];
+
+            // Одиночный цикл ограничивает плоскость с двух сторон, поэтому его
+            // грань идёт дважды. Цикл из четырёх и больше удваивает уже поиск
+            // граней, а треугольник он не разбирает вовсе
+            // (`EdgeService::splitOnTreeEdges`) — его удваиваем здесь, иначе
+            // граней выходит не `E − V + 2`.
+            if (count($edges) === 1 && count($edges[0]->vertexes) > 2) {
+                $edges[] = $edges[0];
+            }
+
+            return $edges;
         }
 
         /** @var Edge[][][] $edgeMap */
