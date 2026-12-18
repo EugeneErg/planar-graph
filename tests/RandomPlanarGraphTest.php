@@ -64,10 +64,8 @@ final class RandomPlanarGraphTest extends AbstractTestCase
         foreach ($components as $component) {
             $vertexCount = count($component->vertexes);
 
-            if ($vertexCount < 3 || $this->isTriangle($component->vertexes, $connections)) {
-                // Точка и отрезок граней не образуют. Одиночный треугольник
-                // оставлен одной гранью намеренно
-                // (`VertexServiceTest::testMergeTreeKeepsSingleCycleAsOneFace`).
+            if ($vertexCount < 3) {
+                // Точка и отрезок граней не образуют.
                 continue;
             }
 
@@ -94,25 +92,6 @@ final class RandomPlanarGraphTest extends AbstractTestCase
             self::assertSame([], array_filter($uses, static fn (int $times): bool => $times !== 2), 'Рёбра не ровно в двух гранях.');
             self::assertCount(count($uses) - $vertexCount + 2, [$outer, ...$faces], 'Граней не E − V + 2.');
         }
-    }
-
-    /**
-     * @param int[] $vertexes
-     * @param array<int, array<int, true>> $connections
-     */
-    private function isTriangle(array $vertexes, array $connections): bool
-    {
-        if (count($vertexes) !== 3) {
-            return false;
-        }
-
-        foreach ($vertexes as $vertex) {
-            if (count($connections[$vertex] ?? []) !== 2) {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     /**

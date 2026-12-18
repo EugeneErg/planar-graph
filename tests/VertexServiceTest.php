@@ -79,13 +79,14 @@ final class VertexServiceTest extends AbstractTestCase
     }
 
     /**
-     * Одиночный цикл ветви и есть вся укладка: делить его не на что.
+     * Одиночный цикл ограничивает плоскость с двух сторон: грань внутри
+     * и грань снаружи, обе по тому же обходу. Так же, как у цикла из четырёх.
      */
-    public function testMergeTreeKeepsSingleCycleAsOneFace(): void
+    public function testMergeTreeDoublesSingleCycle(): void
     {
         $faces = $this->glue([[new Edge([0, 1, 2])]], []);
 
-        self::assertSame([[0, 1, 2]], array_map(static fn (Edge $edge): array => $edge->vertexes, $faces));
+        self::assertSame([[0, 1, 2], [0, 1, 2]], array_map(static fn (Edge $edge): array => $edge->vertexes, $faces));
     }
 
     public function testMergeTreeKeepsSeveralFacesOfSingleBranchAsIs(): void
