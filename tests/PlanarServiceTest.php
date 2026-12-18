@@ -144,6 +144,22 @@ final class PlanarServiceTest extends AbstractTestCase
     }
 
     /**
+     * Дерево, на котором раньше падала укладка: точка сочленения с тремя
+     * ветвями попадала в список сочленений трижды.
+     */
+    public function testTreeWithManyBranchesOnOneVertexIsLaidOut(): void
+    {
+        $connections = self::getStarWithTail();
+        $layout = $this->layout($connections);
+
+        $placed = array_keys($layout);
+        sort($placed);
+
+        self::assertSame(array_keys($connections), $placed, 'У каждой вершины должна быть координата.');
+        self::assertSame(0, self::countCrossings($connections, $layout));
+    }
+
+    /**
      * Расслабление подменяется через RelaxationInterface: без него остаётся
      * укладка Татта — неровная, но такая же плоская.
      */

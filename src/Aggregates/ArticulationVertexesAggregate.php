@@ -10,8 +10,15 @@ class ArticulationVertexesAggregate
 {
     private int $children;
 
-    /** @var int[] */
+    /**
+     * Каждая точка — один раз, в порядке, в каком её нашёл обход.
+     *
+     * @var int[]
+     */
     public array $articulationVertexes;
+
+    /** @var array<int, true> уже записанные точки */
+    private array $found = [];
 
     /** @var int[] */
     private array $number;
@@ -56,7 +63,12 @@ class ArticulationVertexesAggregate
 
                 if ($parentVertex === null) {
                     $this->children++;
-                } elseif ($this->number[$vertexA] <= $this->index[$vertexB]) {
+                } elseif ($this->number[$vertexA] <= $this->index[$vertexB] && ! isset($this->found[$vertexA])) {
+                    // Условие срабатывает на каждом поддереве, которое держится
+                    // только за эту вершину. Записать её надо один раз: повтор
+                    // TreeService принимает за ещё одну точку и запирает её
+                    // заново внутри уже отрезанной ветви — ветви выходят чужие.
+                    $this->found[$vertexA] = true;
                     $this->articulationVertexes[] = $vertexA;
                 }
             }

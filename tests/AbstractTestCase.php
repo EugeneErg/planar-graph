@@ -348,6 +348,25 @@ abstract class AbstractTestCase extends TestCase
     }
 
     /**
+     * Звезда с центром 5 и хвостом 5–3–0. Соседи вершины 5 идут по возрастанию:
+     * в таком порядке точка 5 раньше попадала в список сочленений трижды,
+     * TreeService вырезал несуществующую ветвь 5–1–3, и укладка падала.
+     *
+     * @return array<int, array<int, true>>
+     */
+    protected static function getStarWithTail(): array
+    {
+        return [
+            0 => [3 => true],
+            1 => [5 => true],
+            2 => [5 => true],
+            3 => [0 => true, 5 => true],
+            4 => [5 => true],
+            5 => [1 => true, 2 => true, 3 => true, 4 => true],
+        ];
+    }
+
+    /**
      * @return array<int, array<int, true>>
      */
     protected static function getBig1(int $shift = 0): array
