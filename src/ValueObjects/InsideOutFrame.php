@@ -20,14 +20,14 @@ final readonly class InsideOutFrame
      * @param float $moment доля всего выворачивания, от 0 до 1
      * @param array<int, Point2D> $vertexes
      * @param array<string, list<list<Point2D>>> $edges ребро «a-b» (a < b) => половины, точки от a к b
-     * @param array<string, true> $hidden рёбра, которые до следующего кадра не видны: через них
-     *                                     проходит полюс, и половины перескакивают на другой край
+     * @param array<string, true> $faded рёбра, которые в этом кадре полупрозрачны: через них или
+     *                                    рядом с ними проходит полюс, и их точки обегают край круга
      */
     public function __construct(
         public float $moment,
         public array $vertexes,
         public array $edges,
-        public array $hidden = [],
+        public array $faded = [],
     ) {
     }
 

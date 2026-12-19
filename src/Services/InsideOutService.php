@@ -56,23 +56,37 @@ final readonly class InsideOutService
      * точки прохода: половины сходятся почти в точку и выглядят одним
      * ребром, а в момент прохода уходят на противоположные края.
      */
-    private const float SPLIT = 1e-4;
+    private const float SPLIT = 1e-6;
 
     /**
-     * Шаг поворота возле прохода полюса через ребро, в долях всего угла.
-     * Точки ребра рядом с полюсом обегают край круга за считаные градусы
-     * поворота; редкие кадры соединили бы их хордой поперёк рисунка.
+     * Кадры возле прохода полюса через ребро, в долях всего угла: первый —
+     * совсем рядом, каждый следующий дальше в `NEAR_RATIO` раз, пока не
+     * выйдет за `NEAR_WINDOW`.
+     *
+     * Ребро не прячется: сменить внешнее поле без мгновенного скачка нельзя,
+     * но скачок можно сделать таким коротким, что глаз его не увидит. Точка
+     * ребра на расстоянии d от полюса обегает край круга, пока полюс
+     * проходит отрезок порядка d, — поэтому кадры идут всё гуще к самому
+     * проходу, и на каждом масштабе точки сдвигаются между кадрами
+     * понемногу. Между двумя ближайшими к проходу кадрами — доли
+     * миллисекунды: половины ребра перескакивают с края на край быстрее,
+     * чем сменится кадр на экране.
      */
-    private const float NEAR_STEP = 0.004;
+    private const float NEAR_FIRST = 2e-5;
 
-    private const int NEAR_FRAMES = 6;
+    private const float NEAR_RATIO = 1.8;
+
+    private const float NEAR_WINDOW = 0.03;
+
+    /** Сколько до и после прохода полюса ребро бледное, в долях всего угла. */
+    private const float FADE_WINDOW = 0.04;
 
     /** Кривая ребра считается кусками не длиннее этого, в радиусах круга проекции. */
     private const float PIECE = 0.02;
 
     private const int MAX_DEPTH = 24;
 
-    /** Скачок точки между кадрами, после которого ребро прячется, в радиусах круга. */
+    /** Скачок точки между кадрами, после которого ребро бледнеет, в радиусах круга. */
     private const float JUMP = 0.25;
 
     /** Сколько длины стоит поворот на радиан, в радиусах круга проекции. */
@@ -124,24 +138,11 @@ final readonly class InsideOutService
         $moments = $this->getTurnMoments($crossings, $turn[1]);
         $frames = [];
 
-        foreach ($moments as $index => $moment) {
-            $hidden = [];
-
-            foreach ($crossings as $key => $passes) {
-                foreach ($passes as [, $pass]) {
-                    // Полюс проходит через ребро между этим кадром и следующим:
-                    // половины перескакивают на противоположный край, и
-                    // переход между кадрами нарисовал бы их хордой поперёк.
-                    if ($moment < $pass && $pass < ($moments[$index + 1] ?? INF)) {
-                        $hidden[$key] = true;
-                    }
-                }
-            }
-
-            $frames[] = $this->getTurnFrame($plane, $edges, $samples, $turn, $moment, $hidden);
+        foreach ($moments as $moment) {
+            $frames[] = $this->getTurnFrame($plane, $edges, $samples, $turn, $moment);
         }
 
-        $frames = $this->hideJumps($frames);
+        $frames = $this->fade($frames, $moments, $crossings);
         $turned = $frames[count($frames) - 1];
         $target = $this->align($after, $turned->vertexes);
 
@@ -471,7 +472,7 @@ final readonly class InsideOutService
 
     /**
      * Моменты кадров поворота, доли всего угла: с разгоном и торможением,
-     * а возле прохода полюса через ребро — гуще.
+     * а возле прохода полюса через ребро — всё гуще к самому проходу.
      *
      * @param array<string, list<array{float, float}>> $crossings
      *
@@ -495,7 +496,7 @@ final readonly class InsideOutService
 
         for ($i = 0; $i <= $this->turnFrames; $i++) {
             $moment = self::ease($i / $this->turnFrames);
-            $close = array_filter($passes, static fn (float $pass): bool => abs($pass - $moment) < self::NEAR_STEP * (self::NEAR_FRAMES + 0.5));
+            $close = array_filter($passes, static fn (float $pass): bool => abs($pass - $moment) < self::NEAR_WINDOW);
 
             if ($close === [] || $i === 0 || $i === $this->turnFrames) {
                 $moments[] = $moment;
@@ -503,13 +504,13 @@ final readonly class InsideOutService
         }
 
         foreach ($passes as $pass) {
-            for ($j = -self::NEAR_FRAMES; $j <= self::NEAR_FRAMES; $j++) {
-                // Ровно в момент прохода кадра нет: точка прохода тогда
-                // в самом полюсе, и направления у неё нет.
-                $moment = $pass + ($j + ($j >= 0 ? 0.5 : -0.5)) * self::NEAR_STEP;
-
-                if ($moment > 0.0 && $moment < 1.0) {
-                    $moments[] = $moment;
+            // Ровно в момент прохода кадра нет: точка прохода тогда
+            // в самом полюсе, и направления у неё нет.
+            for ($offset = self::NEAR_FIRST; $offset < self::NEAR_WINDOW; $offset *= self::NEAR_RATIO) {
+                foreach ([$pass - $offset, $pass + $offset] as $moment) {
+                    if ($moment > 0.0 && $moment < 1.0) {
+                        $moments[] = $moment;
+                    }
                 }
             }
         }
@@ -518,7 +519,7 @@ final readonly class InsideOutService
         $result = [];
 
         foreach ($moments as $moment) {
-            if ($result === [] || $moment - $result[count($result) - 1] > 1e-6) {
+            if ($result === [] || $moment - $result[count($result) - 1] > 1e-9) {
                 $result[] = $moment;
             }
         }
@@ -531,9 +532,8 @@ final readonly class InsideOutService
      * @param array<string, array{int, int}> $edges
      * @param array<string, list<list<float>>> $samples
      * @param array{array{float, float, float}, float} $turn
-     * @param array<string, true> $hidden
      */
-    private function getTurnFrame(array $plane, array $edges, array $samples, array $turn, float $moment, array $hidden): InsideOutFrame
+    private function getTurnFrame(array $plane, array $edges, array $samples, array $turn, float $moment): InsideOutFrame
     {
         [$axis, $angle] = $turn;
         $move = static fn (Point2D $point): Point2D => self::down(self::rotate(self::up($point), $axis, $angle * $moment));
@@ -549,42 +549,61 @@ final readonly class InsideOutService
         // Время поворота идёт с разгоном: доля угла — это ease(доля времени).
         $time = self::TURN_SHARE * acos(max(-1.0, min(1.0, 1 - 2 * $moment))) / M_PI;
 
-        return new InsideOutFrame($time, $vertexes, $paths, $hidden);
+        return new InsideOutFrame($time, $vertexes, $paths);
     }
 
     /**
-     * Ребро, точки которого между кадрами перескакивают далеко, до
-     * следующего кадра не видно: так бывает, когда полюс проходит через
-     * ребро или рядом с ним, и точки обегают край круга. Переход между
-     * кадрами идёт по прямой и провёл бы их хордой поперёк рисунка.
+     * Полупрозрачные рёбра. Ребро, через которое проходит полюс, бледнеет
+     * на время прохода: в самый момент его половины перескакивают с края
+     * на край, и даже доля миллисекунды скачка лучше читается бледной.
+     * Бледнеет и ребро, точки которого между кадрами прыгают далеко: так
+     * бывает, когда полюс проходит рядом с вершиной, и переход между
+     * кадрами проводит точки хордой поперёк рисунка. Ребро при этом
+     * остаётся на месте — ничего не пропадает.
      *
      * @param list<InsideOutFrame> $frames
+     * @param list<float> $moments
+     * @param array<string, list<array{float, float}>> $crossings
      *
      * @return list<InsideOutFrame>
      */
-    private function hideJumps(array $frames): array
+    private function fade(array $frames, array $moments, array $crossings): array
     {
         $result = [];
+        $jumped = [];
 
         foreach ($frames as $index => $frame) {
+            $faded = [];
             $next = $frames[$index + 1] ?? null;
-            $hidden = $frame->hidden;
 
-            if ($next !== null) {
-                foreach ($frame->edges as $key => $parts) {
-                    foreach ($parts as $part => $points) {
-                        foreach ($points as $k => $point) {
-                            if ($this->geometry->distance($point, $next->edges[$key][$part][$k]) > self::JUMP) {
-                                $hidden[$key] = true;
+            foreach ($crossings as $key => $passes) {
+                foreach ($passes as [, $pass]) {
+                    if (abs($moments[$index] - $pass) < self::FADE_WINDOW) {
+                        $faded[$key] = true;
+                    }
+                }
+            }
 
-                                continue 3;
-                            }
+            foreach ($frame->edges as $key => $parts) {
+                if ($next === null) {
+                    break;
+                }
+
+                foreach ($parts as $part => $points) {
+                    foreach ($points as $k => $point) {
+                        if ($this->geometry->distance($point, $next->edges[$key][$part][$k]) > self::JUMP) {
+                            // Бледнеет и в этом кадре, и в следующем: переход
+                            // между ними и есть скачок.
+                            $faded[$key] = true;
+                            $jumped[$index + 1][$key] = true;
+
+                            continue 3;
                         }
                     }
                 }
             }
 
-            $result[] = new InsideOutFrame($frame->moment, $frame->vertexes, $frame->edges, $hidden);
+            $result[] = new InsideOutFrame($frame->moment, $frame->vertexes, $frame->edges, $faded + ($jumped[$index] ?? []));
         }
 
         return $result;
@@ -782,7 +801,7 @@ final readonly class InsideOutService
             $frame->moment,
             array_map($scale, $frame->vertexes),
             array_map(static fn (array $parts): array => array_map(static fn (array $part): array => array_map($scale, $part), $parts), $frame->edges),
-            $frame->hidden,
+            $frame->faded,
         );
     }
 

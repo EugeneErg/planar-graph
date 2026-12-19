@@ -21,6 +21,8 @@ final readonly class InsideOutSvgService
 {
     private const string MARK = '#c96442';
 
+    private const string FADED = '0.25';
+
     public function __construct(
         private GeometryService $geometry,
         private float $vertexRadius = 11.0,
@@ -88,7 +90,7 @@ final readonly class InsideOutSvgService
             $frame->moment,
             array_map($move, $frame->vertexes),
             array_map(static fn (array $parts): array => array_map(static fn (array $part): array => array_map($move, $part), $parts), $frame->edges),
-            $frame->hidden,
+            $frame->faded,
         ), $frames);
     }
 
@@ -98,16 +100,17 @@ final readonly class InsideOutSvgService
     private function renderEdge(string $key, array $frames, string $keyTimes, bool $marked): string
     {
         $paths = array_map(static fn (InsideOutFrame $frame): string => self::path($frame->edges[$key]), $frames);
-        $shown = array_map(static fn (InsideOutFrame $frame): string => isset($frame->hidden[$key]) ? '0' : '1', $frames);
+        // Ребро, через которое проходит полюс, бледнеет, но не пропадает:
+        // сменить внешнее поле движением по плоскости без скачка нельзя,
+        // и бледным скачок не читается как пересечение.
+        $opacities = array_map(static fn (InsideOutFrame $frame): string => isset($frame->faded[$key]) ? self::FADED : '1', $frames);
 
         return sprintf(
             '<path class="edge%s" d="%s">%s%s</path>',
             $marked ? ' mark' : '',
             $paths[0],
             $this->renderAnimate('d', $paths, $keyTimes),
-            // Ребро, через которое проходит полюс, на миг уходит за горизонт:
-            // без этого внешнее поле не сменить никаким движением по плоскости.
-            in_array('0', $shown, true) ? $this->renderAnimate('opacity', $shown, $keyTimes, true) : '',
+            $this->renderAnimate('opacity', $opacities, $keyTimes),
         );
     }
 
@@ -136,21 +139,20 @@ final readonly class InsideOutSvgService
     /**
      * @param list<string> $values
      */
-    private function renderAnimate(string $attribute, array $values, string $keyTimes, bool $discrete = false, string $tag = 'animate'): string
+    private function renderAnimate(string $attribute, array $values, string $keyTimes, string $tag = 'animate'): string
     {
         if (count(array_unique($values)) < 2) {
             return '';
         }
 
         return sprintf(
-            '<%s attributeName="%s"%s dur="%ss" values="%s" keyTimes="%s"%s fill="freeze"/>',
+            '<%s attributeName="%s"%s dur="%ss" values="%s" keyTimes="%s" fill="freeze"/>',
             $tag,
             $attribute,
             $tag === 'animateTransform' ? ' type="translate"' : '',
             self::number($this->duration),
             implode(';', $values),
             $keyTimes,
-            $discrete ? ' calcMode="discrete"' : '',
         );
     }
 
@@ -165,11 +167,7 @@ final readonly class InsideOutSvgService
         $maxX = $maxY = -INF;
 
         foreach ($frames as $frame) {
-            foreach ($frame->edges as $key => $parts) {
-                if (isset($frame->hidden[$key])) {
-                    continue;
-                }
-
+            foreach ($frame->edges as $parts) {
                 foreach ($parts as $part) {
                     foreach ($part as $point) {
                         $minX = min($minX, $point->x);
@@ -261,6 +259,6 @@ final readonly class InsideOutSvgService
 
     private static function moment(float $value): string
     {
-        return rtrim(rtrim(number_format($value, 5, '.', ''), '0'), '.') ?: '0';
+        return rtrim(rtrim(number_format($value, 7, '.', ''), '0'), '.') ?: '0';
     }
 }

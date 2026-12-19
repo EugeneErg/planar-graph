@@ -20,7 +20,7 @@ use EugeneErg\Graphs\ValueObjects\ZeroSlice;
  *
  * Пересечения в кадрах тут не проверяются: сменить внешнее поле движением
  * по плоскости без пересечения нельзя, и ребро, через которое проходит
- * полюс, на миг уходит за горизонт. Проверяется другое: начинается
+ * полюс, на это время бледнеет. Проверяется другое: начинается
  * выворачивание с обычной укладки, кончается укладкой с выбранным полем
  * снаружи, и все вершины и рёбра есть в каждом кадре.
  */
@@ -98,27 +98,27 @@ final class InsideOutTest extends AbstractTestCase
     }
 
     /**
-     * За горизонт уходят только на повороте, и уходит не всё сразу.
+     * Бледнеют только на повороте, и бледнеет не всё сразу.
      */
-    public function testOnlyFewEdgesHideAndOnlyWhileTurning(): void
+    public function testOnlyFewEdgesFadeAndOnlyWhileTurning(): void
     {
         $frames = $this->frames();
         $count = count($frames[0]->edges);
-        $hidden = 0;
+        $faded = 0;
 
         foreach ($frames as $frame) {
-            if ($frame->hidden !== []) {
-                $hidden++;
+            if ($frame->faded !== []) {
+                $faded++;
                 self::assertLessThan(1.0, $frame->moment);
-                self::assertLessThan($count, count($frame->hidden));
+                self::assertLessThan($count, count($frame->faded));
             }
         }
 
-        self::assertLessThan(count($frames) / 3, $hidden);
+        self::assertGreaterThan(0, $faded);
     }
 
     /**
-     * Поле и так внешнее: поворачивать нечего, и прятать тоже.
+     * Поле и так внешнее: поворачивать нечего, и бледнеть тоже.
      */
     public function testOuterFaceNeedsNoTurn(): void
     {
@@ -129,7 +129,7 @@ final class InsideOutTest extends AbstractTestCase
         );
 
         foreach ($frames as $frame) {
-            self::assertSame([], $frame->hidden);
+            self::assertSame([], $frame->faded);
         }
     }
 
