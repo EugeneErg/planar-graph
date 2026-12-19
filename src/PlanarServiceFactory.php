@@ -13,6 +13,9 @@ use EugeneErg\Graphs\Services\EdgeService;
 use EugeneErg\Graphs\Services\EvenRelaxation;
 use EugeneErg\Graphs\Services\GeometryService;
 use EugeneErg\Graphs\Services\GraphService;
+use EugeneErg\Graphs\Services\InsideOutAnimationService;
+use EugeneErg\Graphs\Services\InsideOutService;
+use EugeneErg\Graphs\Services\InsideOutSvgService;
 use EugeneErg\Graphs\Services\IntersectionService;
 use EugeneErg\Graphs\Services\MotionService;
 use EugeneErg\Graphs\Services\PlaceService;
@@ -65,6 +68,17 @@ final class PlanarServiceFactory
     public function animation(?RelaxationInterface $relaxation = null): PlanarAnimationService
     {
         return new PlanarAnimationService($this->create($relaxation), $this->story(), $this->svg());
+    }
+
+    /**
+     * Выворачивание через выбранное поле: от связей до картинки.
+     */
+    public function insideOut(?RelaxationInterface $relaxation = null): InsideOutAnimationService
+    {
+        return new InsideOutAnimationService(
+            new InsideOutService($this->create($relaxation), $this->geometry()),
+            new InsideOutSvgService($this->geometry()),
+        );
     }
 
     public function canvas(): CanvasService

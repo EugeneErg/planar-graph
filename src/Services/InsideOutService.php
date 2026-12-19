@@ -88,7 +88,7 @@ final readonly class InsideOutService
     }
 
     /**
-     * @param array<int, array<int, bool>> $connections
+     * @param array<int, array<int, true>> $connections
      *
      * @return list<InsideOutFrame>
      *
@@ -157,7 +157,7 @@ final readonly class InsideOutService
      * У каждого несвязного куска своя плоскость, и выворачивается она
      * отдельно. Сразу нескольких это пока не умеет.
      *
-     * @param array<int, array<int, bool>> $connections
+     * @param array<int, array<int, true>> $connections
      *
      * @throws IncompatibleConstraintException
      */
@@ -175,8 +175,8 @@ final readonly class InsideOutService
         while ($queue !== []) {
             $vertex = array_shift($queue);
 
-            foreach ($connections[$vertex] ?? [] as $neighbour => $connected) {
-                if ($connected && ! isset($seen[$neighbour])) {
+            foreach (array_keys($connections[$vertex] ?? []) as $neighbour) {
+                if (! isset($seen[$neighbour])) {
                     $seen[$neighbour] = true;
                     $queue[] = $neighbour;
                 }
@@ -192,7 +192,7 @@ final readonly class InsideOutService
     }
 
     /**
-     * @param array<int, array<int, bool>> $connections
+     * @param array<int, array<int, true>> $connections
      *
      * @return array<string, array{int, int}>
      */
@@ -201,8 +201,8 @@ final readonly class InsideOutService
         $edges = [];
 
         foreach ($connections as $a => $neighbours) {
-            foreach ($neighbours as $b => $connected) {
-                if ($connected && $a < $b) {
+            foreach (array_keys($neighbours) as $b) {
+                if ($a < $b) {
                     $edges[InsideOutFrame::edgeKey($a, $b)] = [$a, $b];
                 }
             }
@@ -223,7 +223,12 @@ final readonly class InsideOutService
     private function normalize(array $points): array
     {
         $centre = $this->geometry->averagePoint(array_values($points));
-        $farthest = max(array_map(fn (Point2D $point): float => $this->geometry->distance($point, $centre), $points));
+        $farthest = 0.0;
+
+        foreach ($points as $point) {
+            $farthest = max($farthest, $this->geometry->distance($point, $centre));
+        }
+
         $factor = $farthest > 0 ? self::SPREAD / $farthest : 1.0;
 
         return array_map(
@@ -286,15 +291,20 @@ final readonly class InsideOutService
         $centroid = $this->geometry->centroid($polygon);
         $best = $this->geometry->isPointInPolygon($centroid, $polygon) ? $centroid : null;
         $bestClearance = $best === null ? -1.0 : $this->getClearance($best, $polygon);
-        $xs = array_map(static fn (Point2D $point): float => $point->x, $polygon);
-        $ys = array_map(static fn (Point2D $point): float => $point->y, $polygon);
+        [$minX, $minY, $maxX, $maxY] = [INF, INF, -INF, -INF];
+
+        foreach ($polygon as $point) {
+            [$minX, $minY] = [min($minX, $point->x), min($minY, $point->y)];
+            [$maxX, $maxY] = [max($maxX, $point->x), max($maxY, $point->y)];
+        }
+
         $steps = 24;
 
         for ($i = 1; $i < $steps; $i++) {
             for ($j = 1; $j < $steps; $j++) {
                 $point = new Point2D(
-                    min($xs) + (max($xs) - min($xs)) * $i / $steps,
-                    min($ys) + (max($ys) - min($ys)) * $j / $steps,
+                    $minX + ($maxX - $minX) * $i / $steps,
+                    $minY + ($maxY - $minY) * $j / $steps,
                 );
 
                 if (! $this->geometry->isPointInPolygon($point, $polygon)) {
@@ -738,20 +748,27 @@ final readonly class InsideOutService
         $paths = [];
 
         foreach ($edges as $key => [$a, $b]) {
+            $parts = [];
+
             foreach ($samples[$key] as $index => $part) {
                 // Точки кривой стоят равномерно по её длине, поэтому и на
                 // прямой — равномерно по длине своей половины.
                 $count = count($part);
+                $points = [];
 
                 for ($k = 0; $k < $count; $k++) {
                     $ratio = $part[0] + ($part[$count - 1] - $part[0]) * $k / ($count - 1);
-                    $paths[$key][$index][$k] = self::lerp(
+                    $points[] = self::lerp(
                         $from->edges[$key][$index][$k],
                         self::lerp($target[$a], $target[$b], $ratio),
                         $share,
                     );
                 }
+
+                $parts[] = $points;
             }
+
+            $paths[$key] = $parts;
         }
 
         return new InsideOutFrame($time, $vertexes, $paths);
