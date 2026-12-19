@@ -1,0 +1,201 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests;
+
+use DOMDocument;
+use EugeneErg\Graphs\Aggregates\SliceAggregate;
+use EugeneErg\Graphs\ValueObjects\Orthogonal\LayeredDrawing;
+use EugeneErg\Graphs\ValueObjects\Orthogonal\LayerRouting;
+use EugeneErg\Graphs\ValueObjects\Point2D;
+use EugeneErg\Graphs\ValueObjects\ZeroSlice;
+use PHPUnit\Framework\Attributes\DataProvider;
+
+/**
+ * Рисунок по слоям, как плата. В каждом слое дорожки не касаются друг
+ * друга и не заходят на чужие площадки, идут под прямыми углами и
+ * упираются в свои площадки; все рёбра графа нарисованы ровно по разу.
+ * «Точно» — слоёв столько же, сколько при разборе; «коротко» — не меньше.
+ */
+final class LayeredLayoutServiceTest extends AbstractTestCase
+{
+    public function testPlanarGraphIsOneLayer(): void
+    {
+        $graph = self::getBig1();
+        $drawing = self::draw($graph, LayerRouting::Exact);
+
+        self::assertCount(1, $drawing->layers);
+        self::assertValid($graph, $drawing);
+    }
+
+    /**
+     * @param array<int, array<int, true>> $graph
+     */
+    #[DataProvider('getGraphs')]
+    public function testExactKeepsTheNumberOfLayers(array $graph): void
+    {
+        $drawing = self::draw($graph, LayerRouting::Exact);
+
+        self::assertCount(count(self::factory()->layers()->split($graph)), $drawing->layers);
+        self::assertValid($graph, $drawing);
+    }
+
+    /**
+     * @param array<int, array<int, true>> $graph
+     */
+    #[DataProvider('getGraphs')]
+    public function testShortMayAddLayers(array $graph): void
+    {
+        $drawing = self::draw($graph, LayerRouting::Short);
+
+        self::assertGreaterThanOrEqual(count(self::factory()->layers()->split($graph)), count($drawing->layers));
+        self::assertValid($graph, $drawing);
+    }
+
+    public function testSvgIsWellFormed(): void
+    {
+        $svg = self::factory()->layered()->connectionsToSvg(self::complete(6), new SliceAggregate(new ZeroSlice()));
+        $document = new DOMDocument();
+
+        self::assertTrue($document->loadXML($svg));
+        self::assertSame(2, $document->getElementsByTagName('g')->length - 6);
+    }
+
+    /**
+     * @return iterable<string, array{array<int, array<int, true>>}>
+     */
+    public static function getGraphs(): iterable
+    {
+        yield 'K3,3' => [self::getK33()];
+
+        foreach ([5, 6, 8, 10] as $size) {
+            yield 'K'.$size => [self::complete($size)];
+        }
+
+        for ($seed = 0; $seed < 25; $seed++) {
+            [$kind, $connections] = (new RandomGraphs($seed))->nonPlanar();
+
+            yield sprintf('seed %d, %s', $seed, $kind) => [$connections];
+        }
+    }
+
+    /**
+     * @return array<int, array<int, true>>
+     */
+    private static function complete(int $size): array
+    {
+        $graph = [];
+
+        for ($a = 0; $a < $size; $a++) {
+            for ($b = 0; $b < $size; $b++) {
+                if ($a !== $b) {
+                    $graph[$a][$b] = true;
+                }
+            }
+        }
+
+        return $graph;
+    }
+
+    /**
+     * @param array<int, array<int, true>> $graph
+     */
+    private static function draw(array $graph, LayerRouting $routing): LayeredDrawing
+    {
+        return self::factory()->layered()->connectionsToDrawing($graph, new SliceAggregate(new ZeroSlice()), $routing);
+    }
+
+    /**
+     * @param array<int, array<int, true>> $graph
+     */
+    private static function assertValid(array $graph, LayeredDrawing $drawing): void
+    {
+        $seen = [];
+
+        foreach ($drawing->layers as $number => $layer) {
+            foreach (array_keys($layer) as $key) {
+                self::assertArrayNotHasKey($key, $seen, sprintf('Ребро %s нарисовано дважды.', $key));
+                $seen[$key] = true;
+                [$a, $b] = array_map(intval(...), explode('-', $key));
+                self::assertArrayHasKey($b, $graph[$a], sprintf('Ребра %s нет в графе.', $key));
+            }
+
+            if ($number === 0) {
+                // Первый слой — ортогональный рисунок, его проверяет свой тест.
+                continue;
+            }
+
+            $segments = [];
+
+            foreach ($layer as $key => $trace) {
+                [$a, $b] = array_map(intval(...), explode('-', $key));
+                self::assertOnRim($trace[0], $drawing->pads[$a], $key);
+                self::assertOnRim($trace[count($trace) - 1], $drawing->pads[$b], $key);
+
+                for ($k = 0; $k + 1 < count($trace); $k++) {
+                    [$p, $q] = [$trace[$k], $trace[$k + 1]];
+                    self::assertTrue(self::same($p->x, $q->x) || self::same($p->y, $q->y), sprintf('У %s косой отрезок.', $key));
+                    $segments[] = [$key, $p, $q];
+
+                    foreach ($drawing->pads as $vertex => $pad) {
+                        if ($vertex !== $a && $vertex !== $b) {
+                            self::assertFalse(self::touches($p, $q, ...$pad), sprintf('%s задевает площадку %d.', $key, $vertex));
+                        }
+                    }
+                }
+            }
+
+            foreach ($segments as $i => [$first, $p, $q]) {
+                foreach ($segments as $j => [$second, $r, $s]) {
+                    if ($j > $i && $first !== $second) {
+                        self::assertFalse(
+                            self::touches($p, $q, self::low($r, $s), self::high($r, $s)),
+                            sprintf('В слое %d касаются %s и %s.', $number, $first, $second),
+                        );
+                    }
+                }
+            }
+        }
+
+        self::assertCount(intdiv(array_sum(array_map('count', $graph)), 2), $seen, 'Нарисованы не все рёбра.');
+    }
+
+    /**
+     * @param array{Point2D, Point2D} $pad
+     */
+    private static function assertOnRim(Point2D $point, array $pad, string $key): void
+    {
+        [$low, $high] = $pad;
+        $inside = $point->x >= $low->x - 1e-9 && $point->x <= $high->x + 1e-9
+            && $point->y >= $low->y - 1e-9 && $point->y <= $high->y + 1e-9;
+        $onEdge = self::same($point->x, $low->x) || self::same($point->x, $high->x)
+            || self::same($point->y, $low->y) || self::same($point->y, $high->y);
+
+        self::assertTrue($inside && $onEdge, sprintf('Дорожка %s не упирается в край своей площадки.', $key));
+    }
+
+    /**
+     * Касается ли отрезок прямоугольника (с краем).
+     */
+    private static function touches(Point2D $p, Point2D $q, Point2D $low, Point2D $high): bool
+    {
+        return max($p->x, $q->x) >= $low->x - 1e-9 && min($p->x, $q->x) <= $high->x + 1e-9
+            && max($p->y, $q->y) >= $low->y - 1e-9 && min($p->y, $q->y) <= $high->y + 1e-9;
+    }
+
+    private static function low(Point2D $a, Point2D $b): Point2D
+    {
+        return new Point2D(min($a->x, $b->x), min($a->y, $b->y));
+    }
+
+    private static function high(Point2D $a, Point2D $b): Point2D
+    {
+        return new Point2D(max($a->x, $b->x), max($a->y, $b->y));
+    }
+
+    private static function same(float $a, float $b): bool
+    {
+        return abs($a - $b) < 1e-9;
+    }
+}
