@@ -51,6 +51,10 @@ final readonly class LayeredLayoutService
 
     /**
      * @param array<int, array<int, true>> $connections
+     * @param int $reroutePasses для `Exact`: сколько раз переразводить
+     *     дорожки слоя (`TopologicalRoutingService::route`). Каждый проход
+     *     примерно удваивает время, а на полных графах сокращает дорожки
+     *     на несколько процентов; где-то разница может быть заметнее
      *
      * @throws Exception
      */
@@ -58,6 +62,7 @@ final readonly class LayeredLayoutService
         array $connections,
         SliceAggregate $slice,
         LayerRouting $routing = LayerRouting::Exact,
+        int $reroutePasses = 0,
     ): LayeredDrawing {
         $layers = $this->layers->split($connections);
         $base = $this->orthogonal->connectionsToDrawing($layers[0], $slice);
@@ -69,7 +74,7 @@ final readonly class LayeredLayoutService
             return $this->straightening->straighten($this->toDrawing($grid, $this->shortest->route($grid, $upper)));
         }
 
-        return $this->straightening->straighten($this->routeExact($base, $upper));
+        return $this->straightening->straighten($this->routeExact($base, $upper, $reroutePasses));
     }
 
     /**
@@ -81,8 +86,9 @@ final readonly class LayeredLayoutService
         array $connections,
         SliceAggregate $slice,
         LayerRouting $routing = LayerRouting::Exact,
+        int $reroutePasses = 0,
     ): string {
-        return $this->svg->render($this->connectionsToDrawing($connections, $slice, $routing));
+        return $this->svg->render($this->connectionsToDrawing($connections, $slice, $routing, $reroutePasses));
     }
 
     /**
@@ -98,7 +104,7 @@ final readonly class LayeredLayoutService
      *
      * @throws Exception
      */
-    private function routeExact(OrthogonalDrawing $base, array $upper): LayeredDrawing
+    private function routeExact(OrthogonalDrawing $base, array $upper, int $reroutePasses): LayeredDrawing
     {
         $grid = new RoutingGrid($base, self::SCALE);
         $frame = array_map(floatval(...), $grid->bounds());
@@ -113,7 +119,7 @@ final readonly class LayeredLayoutService
             // Из укладок-кандидатов — та, при которой дорожки короче.
             foreach ($rotations as $rotation) {
                 $candidate = new RoutingSketch($grid->pads, $frame);
-                $this->topology->route($candidate, $rotation, $order);
+                $this->topology->route($candidate, $rotation, $order, $reroutePasses);
 
                 if ($sketch === null || $candidate->length() < $sketch->length()) {
                     $sketch = $candidate;
