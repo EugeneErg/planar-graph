@@ -12,12 +12,18 @@ use EugeneErg\Graphs\Services\CoordinateService;
 use EugeneErg\Graphs\Services\EdgeService;
 use EugeneErg\Graphs\Services\EvenRelaxation;
 use EugeneErg\Graphs\Services\GeometryService;
+use EugeneErg\Graphs\Services\EmbeddingService;
 use EugeneErg\Graphs\Services\GraphService;
 use EugeneErg\Graphs\Services\InsideOutAnimationService;
 use EugeneErg\Graphs\Services\InsideOutService;
 use EugeneErg\Graphs\Services\InsideOutSvgService;
 use EugeneErg\Graphs\Services\IntersectionService;
+use EugeneErg\Graphs\Services\MinCostFlowService;
 use EugeneErg\Graphs\Services\MotionService;
+use EugeneErg\Graphs\Services\OrthogonalCompactionService;
+use EugeneErg\Graphs\Services\OrthogonalLayoutService;
+use EugeneErg\Graphs\Services\OrthogonalShapeService;
+use EugeneErg\Graphs\Services\OrthogonalSvgService;
 use EugeneErg\Graphs\Services\PlaceService;
 use EugeneErg\Graphs\Services\PlanarAnimationService;
 use EugeneErg\Graphs\Services\PlanarService;
@@ -78,6 +84,21 @@ final class PlanarServiceFactory
         return new InsideOutAnimationService(
             new InsideOutService($this->create($relaxation), $this->geometry()),
             new InsideOutSvgService($this->geometry()),
+        );
+    }
+
+    /**
+     * Ортогональный рисунок: целая сетка, рёбра под прямыми углами,
+     * наименьшее число изломов при данной укладке.
+     */
+    public function orthogonal(?RelaxationInterface $relaxation = null): OrthogonalLayoutService
+    {
+        return new OrthogonalLayoutService(
+            $this->create($relaxation),
+            new EmbeddingService($this->geometry()),
+            new OrthogonalShapeService(new MinCostFlowService()),
+            new OrthogonalCompactionService(),
+            new OrthogonalSvgService(),
         );
     }
 

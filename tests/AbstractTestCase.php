@@ -292,6 +292,28 @@ abstract class AbstractTestCase extends TestCase
     }
 
     /**
+     * Связи по списку рёбер; вершины перечисляются в порядке появления,
+     * поэтому ключи сортируются.
+     *
+     * @param array<array{int, int}> $edges
+     *
+     * @return array<int, array<int, true>>
+     */
+    protected static function edgesToConnections(array $edges): array
+    {
+        $connections = [];
+
+        foreach ($edges as [$a, $b]) {
+            $connections[$a][$b] = true;
+            $connections[$b][$a] = true;
+        }
+
+        ksort($connections);
+
+        return $connections;
+    }
+
+    /**
      * @return array<int, array<int, true>>
      */
     protected static function getSimpleTriangle(int $shift = 0): array
