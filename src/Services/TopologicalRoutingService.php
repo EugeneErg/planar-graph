@@ -35,6 +35,13 @@ use SplPriorityQueue;
 final readonly class TopologicalRoutingService
 {
     /**
+     * Цена излома в длине: шаг сетки первого слоя, растянутой в
+     * `LayeredLayoutService::SCALE` раз. Хорда из стороны клетки в
+     * соседнюю — один излом, в ту же сторону — два, насквозь — ни одного.
+     */
+    private const float BEND = 4.0;
+
+    /**
      * @param array<int, list<int>> $rotation укладка слоя: соседи против часовой стрелки
      * @param list<array{int, int}> $order порядок рёбер: сначала остов
      * @param int $passes сколько раз переразводить все дорожки; переразводка
@@ -178,6 +185,13 @@ final readonly class TopologicalRoutingService
      * другой. Состояние — щель и клетка, в которую через неё вошли; из
      * клетки можно выйти через любую щель её края в той же области.
      *
+     * Цена — длина плюс изломы. Пока считалась одна длина, путь «наискосок»
+     * через клетки стоил столько же, сколько по прямой с одним поворотом,
+     * и дорожка выбирала лесенку: на эскизе она не длиннее, а в рисунке
+     * каждая ступенька — два излома и место, которое раздвигает сетку.
+     * С ценой излома на K12 дорожки втрое короче, рисунок вдвое меньше,
+     * изломов на треть меньше.
+     *
      * @param array<string, true> $from
      * @param array<string, true> $to
      *
@@ -227,7 +241,7 @@ final readonly class TopologicalRoutingService
                 }
 
                 $pad = $sketch->padOf(...$beyond);
-                $step = $spent + $this->distance($here, $sketch->gapPoint($next));
+                $step = $spent + $this->distance($here, $sketch->gapPoint($next)) + self::BEND * $this->bends($gap, $next);
 
                 if ($pad !== null) {
                     if ($pad === $target && isset($to[$next])) {
@@ -280,6 +294,18 @@ final readonly class TopologicalRoutingService
         [$low, $high] = $sketch->sideCells($this->sideOf($gap));
 
         return $low === $cell ? $high : $low;
+    }
+
+    /**
+     * Сколько изломов у хорды клетки между двумя щелями её края.
+     */
+    private function bends(string $from, string $to): int
+    {
+        if ($from[0] !== $to[0]) {
+            return 1;
+        }
+
+        return $this->sideOf($from) === $this->sideOf($to) ? 2 : 0;
     }
 
     private function sideOf(string $gap): string

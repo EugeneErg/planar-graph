@@ -71,6 +71,30 @@ final class LayeredLayoutServiceTest extends AbstractTestCase
         self::assertValid($graph, $drawing);
     }
 
+    /**
+     * Трассировка платит за излом: без этого K8 выходил с 42 изломами
+     * и длиной дорожек 715, с ценой излома — 32 и 536.
+     */
+    public function testRoutingAvoidsNeedlessBends(): void
+    {
+        $drawing = self::factory()->layered()->connectionsToDrawing(self::complete(8), new SliceAggregate(new ZeroSlice()));
+        $bends = 0;
+        $length = 0.0;
+
+        foreach (array_slice($drawing->layers, 1) as $layer) {
+            foreach ($layer as $points) {
+                $bends += count($points) - 2;
+
+                for ($i = 0; $i + 1 < count($points); $i++) {
+                    $length += abs($points[$i]->x - $points[$i + 1]->x) + abs($points[$i]->y - $points[$i + 1]->y);
+                }
+            }
+        }
+
+        self::assertLessThanOrEqual(36, $bends);
+        self::assertLessThan(600, $length);
+    }
+
     public function testSvgIsWellFormed(): void
     {
         $svg = self::factory()->layered()->connectionsToSvg(self::complete(6), new SliceAggregate(new ZeroSlice()));
