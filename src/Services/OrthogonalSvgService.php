@@ -22,7 +22,11 @@ final readonly class OrthogonalSvgService
 
     public function render(OrthogonalDrawing $drawing): string
     {
-        $points = [...array_values($drawing->vertexes), ...array_merge([], ...array_values($drawing->edges))];
+        $points = [
+            ...array_values($drawing->vertexes),
+            ...array_merge([], ...array_values($drawing->edges)),
+            ...array_merge([], ...array_values($drawing->boxes)),
+        ];
         $minX = min([INF, ...array_map(static fn (Point2D $point): float => $point->x, $points)]);
         $minY = min([INF, ...array_map(static fn (Point2D $point): float => $point->y, $points)]);
         $width = $drawing->width();
@@ -45,6 +49,26 @@ final readonly class OrthogonalSvgService
         }
 
         foreach ($drawing->vertexes as $vertex => $point) {
+            if (isset($drawing->boxes[$vertex])) {
+                // Вершина-прямоугольник: рёбра подходят к его краю, номер — посередине.
+                [$low, $high] = $drawing->boxes[$vertex];
+                $padding = $this->vertexRadius * 0.6;
+                $body .= sprintf(
+                    '<g class="vertex"><rect x="%s" y="%s" width="%s" height="%s" rx="%s"/>'
+                    .'<text x="%s" y="%s" dominant-baseline="central" text-anchor="middle">%d</text></g>',
+                    self::number(($low->x - $minX) * $this->cell - $padding),
+                    self::number(($height - ($high->y - $minY)) * $this->cell - $padding),
+                    self::number(($high->x - $low->x) * $this->cell + 2 * $padding),
+                    self::number(($high->y - $low->y) * $this->cell + 2 * $padding),
+                    self::number($padding),
+                    self::number(($point->x - $minX) * $this->cell),
+                    self::number(($height - ($point->y - $minY)) * $this->cell),
+                    $vertex,
+                );
+
+                continue;
+            }
+
             $body .= sprintf(
                 '<g class="vertex" transform="translate(%s)"><circle r="%s"/>'
                 .'<text dominant-baseline="central" text-anchor="middle">%d</text></g>',
@@ -66,7 +90,7 @@ final readonly class OrthogonalSvgService
             .'svg{--paper:#fdfdfc;--line:#3d3929;--edge:#8a8781;--grid:#ebe9e4;background:var(--paper)}'
             .'.grid{stroke:var(--grid);stroke-width:1}'
             .'.edge{fill:none;stroke:var(--edge);stroke-width:2.4;stroke-linejoin:round;stroke-linecap:round}'
-            .'.vertex circle{fill:var(--paper);stroke:var(--line);stroke-width:1.8}'
+            .'.vertex circle,.vertex rect{fill:var(--paper);stroke:var(--line);stroke-width:1.8}'
             .'.vertex text{fill:var(--line);font:600 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace}'
             .'@media (prefers-color-scheme:dark){svg{--paper:#1f1e1d;--line:#e8e6dc;--edge:#6b6862;--grid:#2c2b29}}'
             .'</style>%s</svg>',
