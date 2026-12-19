@@ -1,0 +1,916 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EugeneErg\Graphs\Services;
+
+use EugeneErg\Graphs\Aggregates\SliceAggregate;
+use EugeneErg\Graphs\Exceptions\IncompatibleConstraintException;
+use EugeneErg\Graphs\Exceptions\InvalidConnectionException;
+use EugeneErg\Graphs\Exceptions\InvalidVertexValueException;
+use EugeneErg\Graphs\Exceptions\NotPlanarGraphException;
+use EugeneErg\Graphs\ValueObjects\ConstSlice;
+use EugeneErg\Graphs\ValueObjects\Constraint\OuterFace;
+use EugeneErg\Graphs\ValueObjects\InsideOutFrame;
+use EugeneErg\Graphs\ValueObjects\Point2D;
+use EugeneErg\Graphs\ValueObjects\RecordingSlice;
+use EugeneErg\Graphs\ValueObjects\SliceInterface;
+use Exception;
+
+/**
+ * Выворачивание: укладка переходит в ту же укладку, у которой внешним стало
+ * другое поле.
+ *
+ * Плоскость сворачивается в сферу, сфера поворачивается так, чтобы полюс —
+ * та точка, что на плоскости была бесконечностью, — ушёл внутрь выбранного
+ * поля, и сфера разворачивается обратно. Поле, в котором оказался полюс,
+ * охватывает теперь весь рисунок, то есть стало внешним. Поворот сферы —
+ * непрерывное взаимно однозначное отображение, поэтому рёбра по дороге
+ * друг друга не пересекают.
+ *
+ * Разворачивается сфера равновеликой проекцией Ламберта, а не
+ * стереографической. Стереографическая уводит полюс в бесконечность: ребро,
+ * через которое он проходит, улетает за край, а всё остальное сжимается
+ * в точку. У Ламберта полюс ложится на край круга, площади не меняются,
+ * и картинка всё время одного размера.
+ *
+ * После поворота рисунок кривой: рёбра — дуги, выбранное поле — круг по
+ * краю. Дальше он выпрямляется в обычную укладку с этим полем снаружи,
+ * повёрнутую и отмасштабированную так, чтобы ехать было как можно меньше.
+ */
+final readonly class InsideOutService
+{
+    /**
+     * Как далеко от южного полюса сферы ложится самая дальняя вершина:
+     * 130° дуги из 180°. Ближе к северному полюсу — и рисунок
+     * в начале поворота загибается крючками у края; дальше от него — и в
+     * середине поворота всё жмётся к одной стороне.
+     */
+    private const float SPREAD = 2 * 130 / 180;
+
+    /** Доля времени на поворот; остальное — на выпрямление. */
+    private const float TURN_SHARE = 0.72;
+
+    /**
+     * Ребро, через которое проходит полюс, режется надвое в этой доле от
+     * точки прохода: половины сходятся почти в точку и выглядят одним
+     * ребром, а в момент прохода уходят на противоположные края.
+     */
+    private const float SPLIT = 1e-6;
+
+    /**
+     * Кадры возле прохода полюса через ребро, в долях всего угла: первый —
+     * совсем рядом, каждый следующий дальше в `NEAR_RATIO` раз, пока не
+     * выйдет за `NEAR_WINDOW`.
+     *
+     * Ребро не прячется: сменить внешнее поле без мгновенного скачка нельзя,
+     * но скачок можно сделать таким коротким, что глаз его не увидит. Точка
+     * ребра на расстоянии d от полюса обегает край круга, пока полюс
+     * проходит отрезок порядка d, — поэтому кадры идут всё гуще к самому
+     * проходу, и на каждом масштабе точки сдвигаются между кадрами
+     * понемногу. Между двумя ближайшими к проходу кадрами — доли
+     * миллисекунды: половины ребра перескакивают с края на край быстрее,
+     * чем сменится кадр на экране.
+     */
+    private const float NEAR_FIRST = 2e-5;
+
+    private const float NEAR_RATIO = 1.8;
+
+    private const float NEAR_WINDOW = 0.03;
+
+    /** Сколько до и после прохода полюса ребро бледное, в долях всего угла. */
+    private const float FADE_WINDOW = 0.04;
+
+    /** Кривая ребра считается кусками не длиннее этого, в радиусах круга проекции. */
+    private const float PIECE = 0.02;
+
+    private const int MAX_DEPTH = 24;
+
+    /** Скачок точки между кадрами, после которого ребро бледнеет, в радиусах круга. */
+    private const float JUMP = 0.25;
+
+    /** Сколько длины стоит поворот на радиан, в радиусах круга проекции. */
+    private const float BEND = 0.12;
+
+    public function __construct(
+        private PlanarService $planar,
+        private GeometryService $geometry,
+        private int $turnFrames = 40,
+        private int $straightenFrames = 16,
+        private int $edgeSamples = 24,
+    ) {
+    }
+
+    /**
+     * @param array<int, array<int, true>> $connections
+     *
+     * @return list<InsideOutFrame>
+     *
+     * @throws IncompatibleConstraintException
+     * @throws NotPlanarGraphException
+     * @throws InvalidConnectionException
+     * @throws InvalidVertexValueException
+     * @throws Exception
+     */
+    public function connectionsToFrames(
+        array $connections,
+        SliceInterface $slice,
+        OuterFace $outerFace,
+        float $radius = 100.0,
+    ): array {
+        $this->checkConnected($connections, $outerFace);
+        // Обе укладки должны быть одной и той же укладкой, различаться
+        // только внешним полем. Поэтому развилки второй проходятся так же,
+        // как первой: срез мог быть и случайным.
+        $recording = new RecordingSlice($slice);
+        $before = $this->planar->connectionsToCoordinates($connections, new SliceAggregate($recording), $radius);
+        $after = $this->planar->connectionsToCoordinates(
+            $connections,
+            new SliceAggregate(new ConstSlice($recording->getPath())),
+            $radius,
+            $outerFace,
+        );
+        $edges = $this->getEdges($connections);
+        $plane = $this->normalize($before);
+        $turn = $this->getTurn($plane, $outerFace);
+        $crossings = $this->getCrossings($plane, $edges, $turn);
+        $samples = $this->getSamples($crossings, $edges);
+        $moments = $this->getTurnMoments($crossings, $turn[1]);
+        $frames = [];
+
+        foreach ($moments as $moment) {
+            $frames[] = $this->getTurnFrame($plane, $edges, $samples, $turn, $moment);
+        }
+
+        $frames = $this->fade($frames, $moments, $crossings);
+        $turned = $frames[count($frames) - 1];
+        $target = $this->align($after, $turned->vertexes);
+
+        for ($i = 1; $i <= $this->straightenFrames; $i++) {
+            $share = $i / $this->straightenFrames;
+            $frames[] = $this->blend($turned, $target, $edges, $samples, self::ease($share), self::TURN_SHARE + (1 - self::TURN_SHARE) * $share);
+        }
+
+        return array_map(fn (InsideOutFrame $frame): InsideOutFrame => $this->scale($frame, $radius / 2), $frames);
+    }
+
+    /**
+     * У каждого несвязного куска своя плоскость, и выворачивается она
+     * отдельно. Сразу нескольких это пока не умеет.
+     *
+     * @param array<int, array<int, true>> $connections
+     *
+     * @throws IncompatibleConstraintException
+     */
+    private function checkConnected(array $connections, OuterFace $outerFace): void
+    {
+        $start = array_key_first($connections);
+
+        if ($start === null) {
+            return;
+        }
+
+        $seen = [$start => true];
+        $queue = [$start];
+
+        while ($queue !== []) {
+            $vertex = array_shift($queue);
+
+            foreach (array_keys($connections[$vertex] ?? []) as $neighbour) {
+                if (! isset($seen[$neighbour])) {
+                    $seen[$neighbour] = true;
+                    $queue[] = $neighbour;
+                }
+            }
+        }
+
+        if (count($seen) !== count($connections)) {
+            throw new IncompatibleConstraintException(sprintf(
+                'Вывернуть через поле %s можно только связный граф: у каждого несвязного куска своя плоскость.',
+                $outerFace->describe(),
+            ));
+        }
+    }
+
+    /**
+     * @param array<int, array<int, true>> $connections
+     *
+     * @return array<string, array{int, int}>
+     */
+    private function getEdges(array $connections): array
+    {
+        $edges = [];
+
+        foreach ($connections as $a => $neighbours) {
+            foreach (array_keys($neighbours) as $b) {
+                if ($a < $b) {
+                    $edges[InsideOutFrame::edgeKey($a, $b)] = [$a, $b];
+                }
+            }
+        }
+
+        ksort($edges);
+
+        return $edges;
+    }
+
+    /**
+     * Рисунок в круге радиуса `SPREAD` с центром в середине вершин.
+     *
+     * @param array<int, Point2D> $points
+     *
+     * @return array<int, Point2D>
+     */
+    private function normalize(array $points): array
+    {
+        $centre = $this->geometry->averagePoint(array_values($points));
+        $farthest = 0.0;
+
+        foreach ($points as $point) {
+            $farthest = max($farthest, $this->geometry->distance($point, $centre));
+        }
+
+        $factor = $farthest > 0 ? self::SPREAD / $farthest : 1.0;
+
+        return array_map(
+            static fn (Point2D $point): Point2D => new Point2D(($point->x - $centre->x) * $factor, ($point->y - $centre->y) * $factor),
+            $points,
+        );
+    }
+
+    /**
+     * Ось и угол поворота, который приводит северный полюс внутрь поля.
+     *
+     * @param array<int, Point2D> $plane
+     *
+     * @return array{array{float, float, float}, float}
+     */
+    private function getTurn(array $plane, OuterFace $outerFace): array
+    {
+        $polygon = array_map(static fn (int $vertex): Point2D => $plane[$vertex], $outerFace->vertexes);
+        $inside = $this->getInnerPoint($polygon, $plane, $outerFace);
+
+        if ($inside === null) {
+            // Поле и так внешнее: поворачивать нечего, остаётся выпрямить.
+            return [[1.0, 0.0, 0.0], 0.0];
+        }
+
+        $target = self::up($inside);
+        $north = [0.0, 0.0, 1.0];
+        $axis = self::cross($target, $north);
+        $length = sqrt(self::dot($axis, $axis));
+
+        if ($length < 1e-12) {
+            // Поле лежит точно против полюса: годится любая ось в экваторе.
+            return [[1.0, 0.0, 0.0], M_PI];
+        }
+
+        return [
+            [$axis[0] / $length, $axis[1] / $length, $axis[2] / $length],
+            acos(max(-1.0, min(1.0, self::dot($target, $north)))),
+        ];
+    }
+
+    /**
+     * Точка внутри поля, подальше от его краёв: туда и придёт полюс. Если
+     * поле охватывает все остальные вершины, оно уже внешнее — тогда null.
+     *
+     * @param list<Point2D> $polygon
+     * @param array<int, Point2D> $plane
+     */
+    private function getInnerPoint(array $polygon, array $plane, OuterFace $outerFace): ?Point2D
+    {
+        $others = array_diff_key($plane, array_flip($outerFace->vertexes));
+
+        if ($others !== [] && array_filter(
+            $others,
+            fn (Point2D $point): bool => ! $this->geometry->isPointInPolygon($point, $polygon),
+        ) === []) {
+            return null;
+        }
+
+        $centroid = $this->geometry->centroid($polygon);
+        $best = $this->geometry->isPointInPolygon($centroid, $polygon) ? $centroid : null;
+        $bestClearance = $best === null ? -1.0 : $this->getClearance($best, $polygon);
+        [$minX, $minY, $maxX, $maxY] = [INF, INF, -INF, -INF];
+
+        foreach ($polygon as $point) {
+            [$minX, $minY] = [min($minX, $point->x), min($minY, $point->y)];
+            [$maxX, $maxY] = [max($maxX, $point->x), max($maxY, $point->y)];
+        }
+
+        $steps = 24;
+
+        for ($i = 1; $i < $steps; $i++) {
+            for ($j = 1; $j < $steps; $j++) {
+                $point = new Point2D(
+                    $minX + ($maxX - $minX) * $i / $steps,
+                    $minY + ($maxY - $minY) * $j / $steps,
+                );
+
+                if (! $this->geometry->isPointInPolygon($point, $polygon)) {
+                    continue;
+                }
+
+                $clearance = $this->getClearance($point, $polygon);
+
+                if ($clearance > $bestClearance) {
+                    [$best, $bestClearance] = [$point, $clearance];
+                }
+            }
+        }
+
+        return $best ?? $centroid;
+    }
+
+    /**
+     * @param list<Point2D> $polygon
+     */
+    private function getClearance(Point2D $point, array $polygon): float
+    {
+        $count = count($polygon);
+        $result = INF;
+
+        for ($i = 0; $i < $count; $i++) {
+            $result = min($result, $this->geometry->distanceToSegment($point, $polygon[$i], $polygon[($i + 1) % $count]));
+        }
+
+        return $result;
+    }
+
+    /**
+     * Где полюс проходит через рёбра: точка на ребре (доля от первого конца)
+     * и момент поворота (доля всего угла).
+     *
+     * Полюс в системе рисунка идёт по дуге большого круга от северного
+     * полюса к выбранной точке, то есть по плоскости, перпендикулярной оси
+     * поворота. Ребро пересекает его там, где меняет сторону от этой
+     * плоскости.
+     *
+     * @param array<int, Point2D> $plane
+     * @param array<string, array{int, int}> $edges
+     * @param array{array{float, float, float}, float} $turn
+     *
+     * @return array<string, list<array{float, float}>>
+     */
+    private function getCrossings(array $plane, array $edges, array $turn): array
+    {
+        [$axis, $angle] = $turn;
+
+        if ($angle <= 0.0) {
+            return [];
+        }
+
+        $result = [];
+        $steps = 64;
+
+        foreach ($edges as $key => [$a, $b]) {
+            $side = fn (float $share): float => self::dot(self::up(self::lerp($plane[$a], $plane[$b], $share)), $axis);
+            $previous = $side(0.0);
+
+            for ($k = 1; $k <= $steps; $k++) {
+                $current = $side($k / $steps);
+
+                if ($previous * $current < 0) {
+                    [$low, $high] = [($k - 1) / $steps, $k / $steps];
+
+                    for ($i = 0; $i < 50; $i++) {
+                        $middle = ($low + $high) / 2;
+
+                        if ($side($low) * $side($middle) <= 0) {
+                            $high = $middle;
+                        } else {
+                            $low = $middle;
+                        }
+                    }
+
+                    $share = ($low + $high) / 2;
+                    $pass = $this->getPassMoment(self::up(self::lerp($plane[$a], $plane[$b], $share)), $axis, $angle);
+
+                    if ($pass !== null) {
+                        $result[$key][] = [$share, $pass];
+                    }
+                }
+
+                $previous = $current;
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * Когда полюс окажется в этой точке большого круга, и окажется ли
+     * вообще: дуга идёт только от северного полюса до выбранной точки.
+     *
+     * @param array{float, float, float} $point
+     * @param array{float, float, float} $axis
+     */
+    private function getPassMoment(array $point, array $axis, float $angle): ?float
+    {
+        $north = [0.0, 0.0, 1.0];
+        // Полюс в системе рисунка: северный, повёрнутый назад на долю угла.
+        $phi = atan2(self::dot(self::cross($north, $point), $axis), self::dot($north, $point));
+
+        foreach ([$phi, -$phi] as $candidate) {
+            $moment = $candidate / $angle;
+            $pole = self::rotate($north, $axis, -$angle * $moment);
+
+            if ($moment > 0.0 && $moment < 1.0 && self::dot($pole, $point) > 1 - 1e-6) {
+                return $moment;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Точки каждого ребра, доли от первого конца, по половинам. Возле
+     * прохода полюса точек нет: они обегали бы край круга быстрее, чем
+     * идут кадры.
+     *
+     * @param array<string, list<array{float, float}>> $crossings
+     * @param array<string, array{int, int}> $edges
+     *
+     * @return array<string, list<list<float>>>
+     */
+    private function getSamples(array $crossings, array $edges): array
+    {
+        $result = [];
+
+        foreach (array_keys($edges) as $key) {
+            $cuts = array_map(static fn (array $crossing): float => $crossing[0], $crossings[$key] ?? []);
+            sort($cuts);
+            $parts = [];
+            $part = [0.0];
+            $gap = 0.5 / $this->edgeSamples;
+
+            for ($k = 1; $k < $this->edgeSamples; $k++) {
+                $share = $k / $this->edgeSamples;
+                $near = array_filter($cuts, static fn (float $cut): bool => abs($cut - $share) < $gap);
+
+                if ($near === []) {
+                    $part[] = $share;
+                }
+            }
+
+            $part[] = 1.0;
+
+            foreach ($cuts as $cut) {
+                $head = array_values(array_filter($part, static fn (float $share): bool => $share < $cut));
+                $tail = array_values(array_filter($part, static fn (float $share): bool => $share > $cut));
+                $parts[] = [...$head, $cut - self::SPLIT];
+                $part = [$cut + self::SPLIT, ...$tail];
+            }
+
+            $parts[] = $part;
+            $result[$key] = $parts;
+        }
+
+        return $result;
+    }
+
+    /**
+     * Моменты кадров поворота, доли всего угла: с разгоном и торможением,
+     * а возле прохода полюса через ребро — всё гуще к самому проходу.
+     *
+     * @param array<string, list<array{float, float}>> $crossings
+     *
+     * @return list<float>
+     */
+    private function getTurnMoments(array $crossings, float $angle): array
+    {
+        if ($angle <= 0.0) {
+            return [0.0];
+        }
+
+        $passes = [];
+
+        foreach ($crossings as $list) {
+            foreach ($list as [, $pass]) {
+                $passes[] = $pass;
+            }
+        }
+
+        $moments = [];
+
+        for ($i = 0; $i <= $this->turnFrames; $i++) {
+            $moment = self::ease($i / $this->turnFrames);
+            $close = array_filter($passes, static fn (float $pass): bool => abs($pass - $moment) < self::NEAR_WINDOW);
+
+            if ($close === [] || $i === 0 || $i === $this->turnFrames) {
+                $moments[] = $moment;
+            }
+        }
+
+        foreach ($passes as $pass) {
+            // Ровно в момент прохода кадра нет: точка прохода тогда
+            // в самом полюсе, и направления у неё нет.
+            for ($offset = self::NEAR_FIRST; $offset < self::NEAR_WINDOW; $offset *= self::NEAR_RATIO) {
+                foreach ([$pass - $offset, $pass + $offset] as $moment) {
+                    if ($moment > 0.0 && $moment < 1.0) {
+                        $moments[] = $moment;
+                    }
+                }
+            }
+        }
+
+        sort($moments);
+        $result = [];
+
+        foreach ($moments as $moment) {
+            if ($result === [] || $moment - $result[count($result) - 1] > 1e-9) {
+                $result[] = $moment;
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param array<int, Point2D> $plane
+     * @param array<string, array{int, int}> $edges
+     * @param array<string, list<list<float>>> $samples
+     * @param array{array{float, float, float}, float} $turn
+     */
+    private function getTurnFrame(array $plane, array $edges, array $samples, array $turn, float $moment): InsideOutFrame
+    {
+        [$axis, $angle] = $turn;
+        $move = static fn (Point2D $point): Point2D => self::down(self::rotate(self::up($point), $axis, $angle * $moment));
+        $vertexes = array_map($move, $plane);
+        $paths = [];
+
+        foreach ($edges as $key => [$a, $b]) {
+            foreach ($samples[$key] as $part) {
+                $paths[$key][] = $this->getCurve($part, $move, $plane[$a], $plane[$b], $vertexes[$a], $vertexes[$b]);
+            }
+        }
+
+        // Время поворота идёт с разгоном: доля угла — это ease(доля времени).
+        $time = self::TURN_SHARE * acos(max(-1.0, min(1.0, 1 - 2 * $moment))) / M_PI;
+
+        return new InsideOutFrame($time, $vertexes, $paths);
+    }
+
+    /**
+     * Полупрозрачные рёбра. Ребро, через которое проходит полюс, бледнеет
+     * на время прохода: в самый момент его половины перескакивают с края
+     * на край, и даже доля миллисекунды скачка лучше читается бледной.
+     * Бледнеет и ребро, точки которого между кадрами прыгают далеко: так
+     * бывает, когда полюс проходит рядом с вершиной, и переход между
+     * кадрами проводит точки хордой поперёк рисунка. Ребро при этом
+     * остаётся на месте — ничего не пропадает.
+     *
+     * @param list<InsideOutFrame> $frames
+     * @param list<float> $moments
+     * @param array<string, list<array{float, float}>> $crossings
+     *
+     * @return list<InsideOutFrame>
+     */
+    private function fade(array $frames, array $moments, array $crossings): array
+    {
+        $result = [];
+        $jumped = [];
+
+        foreach ($frames as $index => $frame) {
+            $faded = [];
+            $next = $frames[$index + 1] ?? null;
+
+            foreach ($crossings as $key => $passes) {
+                foreach ($passes as [, $pass]) {
+                    if (abs($moments[$index] - $pass) < self::FADE_WINDOW) {
+                        $faded[$key] = true;
+                    }
+                }
+            }
+
+            foreach ($frame->edges as $key => $parts) {
+                if ($next === null) {
+                    break;
+                }
+
+                foreach ($parts as $part => $points) {
+                    foreach ($points as $k => $point) {
+                        if ($this->geometry->distance($point, $next->edges[$key][$part][$k]) > self::JUMP) {
+                            // Бледнеет и в этом кадре, и в следующем: переход
+                            // между ними и есть скачок.
+                            $faded[$key] = true;
+                            $jumped[$index + 1][$key] = true;
+
+                            continue 3;
+                        }
+                    }
+                }
+            }
+
+            $result[] = new InsideOutFrame($frame->moment, $frame->vertexes, $frame->edges, $faded + ($jumped[$index] ?? []));
+        }
+
+        return $result;
+    }
+
+    /**
+     * Половина ребра ломаной из стольких же точек, сколько долей в `$part`,
+     * но расставленных равномерно по длине кривой, а не по долям ребра.
+     *
+     * На сфере прямое ребро — гладкая дуга, но у края круга проекция
+     * растягивает её: малый кусок возле полюса обегает полкруга. Точки,
+     * поставленные по долям ребра, срезали бы такой изгиб хордой — и хорда
+     * задела бы соседние рёбра, хотя сами рёбра не пересекаются.
+     *
+     * @param list<float> $part
+     * @param callable(Point2D): Point2D $move
+     *
+     * @return list<Point2D>
+     */
+    private function getCurve(array $part, callable $move, Point2D $from, Point2D $to, Point2D $start, Point2D $end): array
+    {
+        $count = count($part);
+        $first = $part[0];
+        $last = $part[$count - 1];
+        $at = static fn (float $share): Point2D => match (true) {
+            $share <= 0.0 => $start,
+            $share >= 1.0 => $end,
+            default => $move(self::lerp($from, $to, $share)),
+        };
+        // Кривая считается делением пополам, пока кусок не станет коротким:
+        // возле полюса крошечный кусок ребра обегает полкруга, и никакой
+        // равномерный шаг по ребру его не поймает.
+        $dense = [$at($first)];
+        $stack = [[$last, $at($last), 0]];
+        $low = $first;
+
+        while ($stack !== []) {
+            [$high, $point, $depth] = $stack[count($stack) - 1];
+            $previous = $dense[count($dense) - 1];
+            $middle = ($low + $high) / 2;
+            $middlePoint = $at($middle);
+
+            if ($depth < self::MAX_DEPTH && (
+                $this->geometry->distance($previous, $point) > self::PIECE
+                || $this->geometry->distanceToSegment($middlePoint, $previous, $point) > self::PIECE / 20
+            )) {
+                $stack[] = [$middle, $middlePoint, $depth + 1];
+
+                continue;
+            }
+
+            array_pop($stack);
+            $dense[] = $point;
+            $low = $high;
+        }
+
+        $steps = count($dense) - 1;
+        $lengths = [0.0];
+
+        for ($k = 1; $k <= $steps; $k++) {
+            $lengths[] = $lengths[$k - 1] + $this->geometry->distance($dense[$k - 1], $dense[$k]);
+        }
+
+        // К длине добавляется поворот: на крутом изгибе точек нужно больше,
+        // чем на прямом участке той же длины.
+        $extra = 0.0;
+        $weighted = [0.0];
+
+        for ($k = 1; $k <= $steps; $k++) {
+            if ($k >= 2) {
+                $extra += self::BEND * abs(self::angle($dense[$k - 2], $dense[$k - 1], $dense[$k]));
+            }
+
+            $weighted[] = $lengths[$k] + $extra;
+        }
+
+        $lengths = $weighted;
+
+        $total = $lengths[$steps];
+        $result = [$dense[0]];
+        $k = 0;
+
+        for ($i = 1; $i < $count - 1; $i++) {
+            $goal = $total * $i / ($count - 1);
+
+            while ($k < $steps - 1 && $lengths[$k + 1] < $goal) {
+                $k++;
+            }
+
+            $span = $lengths[$k + 1] - $lengths[$k];
+            $result[] = self::lerp($dense[$k], $dense[$k + 1], $span > 0 ? ($goal - $lengths[$k]) / $span : 0.0);
+        }
+
+        $result[] = $dense[$steps];
+
+        return $result;
+    }
+
+    /**
+     * Итоговая укладка, повёрнутая, отражённая и отмасштабированная так,
+     * чтобы как можно ближе лечь на вывернутый рисунок: выпрямлять тогда
+     * почти нечего. Отражение позволено — зеркальная укладка так же верна.
+     *
+     * @param array<int, Point2D> $layout
+     * @param array<int, Point2D> $model
+     *
+     * @return array<int, Point2D>
+     */
+    private function align(array $layout, array $model): array
+    {
+        $layoutCentre = $this->geometry->averagePoint(array_values($layout));
+        $modelCentre = $this->geometry->averagePoint(array_values($model));
+        $best = null;
+
+        foreach ([1.0, -1.0] as $mirror) {
+            $dot = $cross = $layoutSize = $modelSize = 0.0;
+
+            foreach ($layout as $vertex => $point) {
+                $x = ($point->x - $layoutCentre->x) * $mirror;
+                $y = $point->y - $layoutCentre->y;
+                $u = $model[$vertex]->x - $modelCentre->x;
+                $v = $model[$vertex]->y - $modelCentre->y;
+                $dot += $x * $u + $y * $v;
+                $cross += $x * $v - $y * $u;
+                $layoutSize += $x * $x + $y * $y;
+                $modelSize += $u * $u + $v * $v;
+            }
+
+            $fit = hypot($dot, $cross);
+
+            if ($best === null || $fit > $best[0]) {
+                $best = [$fit, $mirror, atan2($cross, $dot), $layoutSize > 0 ? sqrt($modelSize / $layoutSize) : 1.0];
+            }
+        }
+
+        [, $mirror, $angle, $factor] = $best;
+        $cos = cos($angle) * $factor;
+        $sin = sin($angle) * $factor;
+
+        return array_map(static function (Point2D $point) use ($layoutCentre, $modelCentre, $mirror, $cos, $sin): Point2D {
+            $x = ($point->x - $layoutCentre->x) * $mirror;
+            $y = $point->y - $layoutCentre->y;
+
+            return new Point2D($modelCentre->x + $x * $cos - $y * $sin, $modelCentre->y + $x * $sin + $y * $cos);
+        }, $layout);
+    }
+
+    /**
+     * @param array<int, Point2D> $target
+     * @param array<string, array{int, int}> $edges
+     * @param array<string, list<list<float>>> $samples
+     */
+    private function blend(InsideOutFrame $from, array $target, array $edges, array $samples, float $share, float $time): InsideOutFrame
+    {
+        $vertexes = [];
+
+        foreach ($from->vertexes as $vertex => $point) {
+            $vertexes[$vertex] = self::lerp($point, $target[$vertex], $share);
+        }
+
+        $paths = [];
+
+        foreach ($edges as $key => [$a, $b]) {
+            $parts = [];
+
+            foreach ($samples[$key] as $index => $part) {
+                // Точки кривой стоят равномерно по её длине, поэтому и на
+                // прямой — равномерно по длине своей половины.
+                $count = count($part);
+                $points = [];
+
+                for ($k = 0; $k < $count; $k++) {
+                    $ratio = $part[0] + ($part[$count - 1] - $part[0]) * $k / ($count - 1);
+                    $points[] = self::lerp(
+                        $from->edges[$key][$index][$k],
+                        self::lerp($target[$a], $target[$b], $ratio),
+                        $share,
+                    );
+                }
+
+                $parts[] = $points;
+            }
+
+            $paths[$key] = $parts;
+        }
+
+        return new InsideOutFrame($time, $vertexes, $paths);
+    }
+
+    private function scale(InsideOutFrame $frame, float $factor): InsideOutFrame
+    {
+        $scale = static fn (Point2D $point): Point2D => new Point2D($point->x * $factor, $point->y * $factor);
+
+        return new InsideOutFrame(
+            $frame->moment,
+            array_map($scale, $frame->vertexes),
+            array_map(static fn (array $parts): array => array_map(static fn (array $part): array => array_map($scale, $part), $parts), $frame->edges),
+            $frame->faded,
+        );
+    }
+
+    /**
+     * Угол поворота ломаной в точке b.
+     */
+    private static function angle(Point2D $a, Point2D $b, Point2D $c): float
+    {
+        $first = atan2($b->y - $a->y, $b->x - $a->x);
+        $second = atan2($c->y - $b->y, $c->x - $b->x);
+        $turn = $second - $first;
+
+        return atan2(sin($turn), cos($turn));
+    }
+
+    private static function lerp(Point2D $a, Point2D $b, float $share): Point2D
+    {
+        return new Point2D($a->x + ($b->x - $a->x) * $share, $a->y + ($b->y - $a->y) * $share);
+    }
+
+    /**
+     * Плоскость → сфера: обратная азимутальная равнопромежуточная проекция
+     * с центром в южном полюсе. Расстояние от середины круга — угол от
+     * южного полюса; круг радиуса 2 покрывает всю сферу.
+     *
+     * @return array{float, float, float}
+     */
+    private static function up(Point2D $point): array
+    {
+        $distance = hypot($point->x, $point->y);
+
+        if ($distance < 1e-12) {
+            return [0.0, 0.0, -1.0];
+        }
+
+        $angle = min($distance, 2.0) * M_PI / 2;
+        $ratio = sin($angle) / $distance;
+
+        return [$point->x * $ratio, $point->y * $ratio, -cos($angle)];
+    }
+
+    /**
+     * Сфера → плоскость. Северный полюс ложится на край круга радиуса 2,
+     * а не уходит в бесконечность, как у стереографической проекции.
+     *
+     * @param array{float, float, float} $point
+     */
+    private static function down(array $point): Point2D
+    {
+        [$x, $y, $z] = $point;
+        $horizontal = hypot($x, $y);
+
+        if ($horizontal < 1e-12) {
+            return $z < 0 ? new Point2D() : new Point2D(2.0);
+        }
+
+        $ratio = acos(max(-1.0, min(1.0, -$z))) * 2 / M_PI / $horizontal;
+
+        return new Point2D($x * $ratio, $y * $ratio);
+    }
+
+    /**
+     * Поворот вокруг единичной оси (формула Родрига).
+     *
+     * @param array{float, float, float} $point
+     * @param array{float, float, float} $axis
+     *
+     * @return array{float, float, float}
+     */
+    private static function rotate(array $point, array $axis, float $angle): array
+    {
+        $cos = cos($angle);
+        $sin = sin($angle);
+        $cross = self::cross($axis, $point);
+        $projection = self::dot($axis, $point) * (1 - $cos);
+
+        return [
+            $point[0] * $cos + $cross[0] * $sin + $axis[0] * $projection,
+            $point[1] * $cos + $cross[1] * $sin + $axis[1] * $projection,
+            $point[2] * $cos + $cross[2] * $sin + $axis[2] * $projection,
+        ];
+    }
+
+    /**
+     * @param array{float, float, float} $a
+     * @param array{float, float, float} $b
+     *
+     * @return array{float, float, float}
+     */
+    private static function cross(array $a, array $b): array
+    {
+        return [$a[1] * $b[2] - $a[2] * $b[1], $a[2] * $b[0] - $a[0] * $b[2], $a[0] * $b[1] - $a[1] * $b[0]];
+    }
+
+    /**
+     * @param array{float, float, float} $a
+     * @param array{float, float, float} $b
+     */
+    private static function dot(array $a, array $b): float
+    {
+        return $a[0] * $b[0] + $a[1] * $b[1] + $a[2] * $b[2];
+    }
+
+    /**
+     * Плавный разгон и торможение: SMIL между кадрами двигает линейно,
+     * поэтому кривая скорости закладывается в сами кадры.
+     */
+    private static function ease(float $share): float
+    {
+        return 0.5 - 0.5 * cos(M_PI * $share);
+    }
+}
