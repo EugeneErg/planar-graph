@@ -316,6 +316,43 @@ final class PlanarServiceTest extends AbstractTestCase
             )))],
             // Непланарный кусок рядом с плоским: отказ не зависит от соседей.
             'K5 рядом с треугольником' => [self::merge(self::getSimpleTriangle(), self::getK5())],
+            // Порядок соседей важен: в другом порядке эти графы отвергались
+            // и раньше. Здесь же грани сходились у каждой вершины и на каждом
+            // ребре, но склеивались в проективную плоскость: две грани
+            // проходили общее ребро в одну сторону. Первый граф принимался
+            // и рисовался с пересечениями, второй падал в `ArcService`.
+            'триангуляция и лишнее ребро: проективная плоскость' => [[
+                0 => [1 => true, 2 => true, 4 => true, 5 => true, 3 => true],
+                1 => [0 => true, 2 => true, 5 => true, 4 => true],
+                2 => [0 => true, 1 => true, 5 => true, 4 => true],
+                3 => [0 => true, 5 => true, 4 => true],
+                4 => [0 => true, 1 => true, 2 => true, 5 => true, 3 => true],
+                5 => [0 => true, 1 => true, 2 => true, 4 => true, 3 => true],
+            ]],
+            'подразбиение K5: проективная плоскость' => [[
+                0 => [1 => true, 2 => true, 4 => true, 5 => true],
+                1 => [0 => true, 2 => true, 3 => true, 4 => true],
+                2 => [0 => true, 1 => true, 3 => true, 4 => true],
+                3 => [1 => true, 2 => true, 4 => true, 5 => true],
+                4 => [0 => true, 1 => true, 2 => true, 3 => true],
+                5 => [0 => true, 3 => true],
+            ]],
+            // Грани ориентируются, у каждой вершины смыкаются в кольцо — и
+            // всё же склеиваются в тор. Это видно только по формуле Эйлера.
+            'триангуляция и лишнее ребро: тор' => [[
+                0 => [11 => true, 1 => true, 9 => true, 4 => true, 5 => true, 3 => true],
+                1 => [7 => true, 9 => true, 0 => true, 4 => true, 10 => true, 2 => true, 3 => true],
+                2 => [7 => true, 1 => true, 4 => true, 5 => true, 6 => true],
+                3 => [11 => true, 1 => true, 0 => true, 5 => true, 6 => true],
+                4 => [1 => true, 0 => true, 5 => true, 2 => true],
+                5 => [0 => true, 4 => true, 2 => true, 6 => true, 3 => true],
+                6 => [7 => true, 11 => true, 5 => true, 2 => true, 3 => true],
+                7 => [11 => true, 8 => true, 6 => true, 2 => true, 10 => true, 1 => true],
+                8 => [7 => true, 11 => true, 9 => true, 10 => true],
+                9 => [11 => true, 8 => true, 1 => true, 0 => true, 10 => true],
+                10 => [7 => true, 8 => true, 1 => true, 9 => true],
+                11 => [7 => true, 8 => true, 9 => true, 0 => true, 6 => true, 3 => true],
+            ]],
         ];
     }
 

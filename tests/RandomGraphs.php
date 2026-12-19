@@ -53,6 +53,88 @@ final readonly class RandomGraphs
     }
 
     /**
+     * Заведомо непланарный граф: подразбиение K5 или K3,3, к которому
+     * подвешены деревья; плоская триангуляция с одним лишним ребром
+     * (рёбер `3V − 5`, а у плоского не больше `3V − 6`); или такое
+     * подразбиение рядом с плоским куском.
+     *
+     * @return array{string, array<int, array<int, true>>} вид и связи
+     */
+    public function nonPlanar(): array
+    {
+        $kind = ['k5', 'k33', 'stacked_plus', 'union'][$this->random->getInt(0, 3)];
+
+        [$count, $edges] = match ($kind) {
+            'k5' => $this->hangTrees($this->subdivide($this->complete(5), $this->random->getInt(0, 8)), $this->random->getInt(0, 3)),
+            'k33' => $this->hangTrees($this->subdivide($this->bipartite(), $this->random->getInt(0, 8)), $this->random->getInt(0, 3)),
+            'stacked_plus' => $this->addMissing($this->stacked($this->random->getInt(5, 16))),
+            'union' => $this->union($this->stacked($this->random->getInt(3, 9)), $this->subdivide($this->complete(5), $this->random->getInt(0, 4))),
+        };
+
+        return [$kind, $this->relabel($count, $edges)];
+    }
+
+    /**
+     * @return array{int, array<string, array{int, int}>}
+     */
+    private function complete(int $count): array
+    {
+        $edges = [];
+
+        for ($a = 0; $a < $count; $a++) {
+            for ($b = $a + 1; $b < $count; $b++) {
+                $this->add($edges, $a, $b);
+            }
+        }
+
+        return [$count, $edges];
+    }
+
+    /**
+     * K3,3: три дома и три колодца.
+     *
+     * @return array{int, array<string, array{int, int}>}
+     */
+    private function bipartite(): array
+    {
+        $edges = [];
+
+        foreach ([0, 1, 2] as $a) {
+            foreach ([3, 4, 5] as $b) {
+                $this->add($edges, $a, $b);
+            }
+        }
+
+        return [6, $edges];
+    }
+
+    /**
+     * Добавить одно ребро, которого в графе нет.
+     *
+     * @param array{int, array<string, array{int, int}>} $graph
+     *
+     * @return array{int, array<string, array{int, int}>}
+     */
+    private function addMissing(array $graph): array
+    {
+        [$count, $edges] = $graph;
+        $missing = [];
+
+        for ($a = 0; $a < $count; $a++) {
+            for ($b = $a + 1; $b < $count; $b++) {
+                if (! isset($edges[$a.'-'.$b])) {
+                    $missing[] = [$a, $b];
+                }
+            }
+        }
+
+        [$a, $b] = $missing[$this->random->getInt(0, count($missing) - 1)];
+        $this->add($edges, $a, $b);
+
+        return [$count, $edges];
+    }
+
+    /**
      * Стопочная триангуляция: новая вершина садится в случайную грань,
      * внешняя тоже считается. Рёбер ровно 3V − 6 — плотнее плоский не бывает.
      *
