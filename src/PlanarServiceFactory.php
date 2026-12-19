@@ -12,6 +12,7 @@ use EugeneErg\Graphs\Services\CoordinateService;
 use EugeneErg\Graphs\Services\EdgeService;
 use EugeneErg\Graphs\Services\EvenRelaxation;
 use EugeneErg\Graphs\Services\GeometryService;
+use EugeneErg\Graphs\Services\LayerService;
 use EugeneErg\Graphs\Services\EmbeddingService;
 use EugeneErg\Graphs\Services\GraphService;
 use EugeneErg\Graphs\Services\InsideOutAnimationService;
@@ -64,6 +65,14 @@ final class PlanarServiceFactory
             $relaxation ?? $this->relaxation(),
             $this->geometry(),
         );
+    }
+
+    /**
+     * Разбор графа по плоским слоям.
+     */
+    public function layers(): LayerService
+    {
+        return new LayerService($this->create());
     }
 
     /**
