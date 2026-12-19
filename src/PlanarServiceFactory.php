@@ -18,6 +18,7 @@ use EugeneErg\Graphs\Services\LayerService;
 use EugeneErg\Graphs\Services\ShortestRoutingService;
 use EugeneErg\Graphs\Services\TopologicalRoutingService;
 use EugeneErg\Graphs\Services\SketchGeometryService;
+use EugeneErg\Graphs\Services\TraceStraighteningService;
 use EugeneErg\Graphs\Services\EmbeddingService;
 use EugeneErg\Graphs\Services\GraphService;
 use EugeneErg\Graphs\Services\InsideOutAnimationService;
@@ -132,6 +133,7 @@ final class PlanarServiceFactory
             new ShortestRoutingService(),
             new TopologicalRoutingService(),
             new SketchGeometryService(new OrthogonalCompactionService()),
+            new TraceStraighteningService(),
             new LayeredSvgService(),
         );
     }

@@ -11,6 +11,7 @@ use EugeneErg\Graphs\ValueObjects\Orthogonal\LayerRouting;
 use EugeneErg\Graphs\ValueObjects\Orthogonal\OrthogonalDrawing;
 use EugeneErg\Graphs\ValueObjects\Orthogonal\RoutingGrid;
 use EugeneErg\Graphs\ValueObjects\Point2D;
+use EugeneErg\Graphs\ValueObjects\SeededSlice;
 use EugeneErg\Graphs\ValueObjects\ZeroSlice;
 use Exception;
 
@@ -32,6 +33,9 @@ final readonly class LayeredLayoutService
      */
     private const int SCALE = 4;
 
+    /** Сколько укладок слоя перебирать (каждую — со своим зеркалом). */
+    private const int CANDIDATES = 4;
+
     public function __construct(
         private LayerService $layers,
         private OrthogonalLayoutService $orthogonal,
@@ -40,6 +44,7 @@ final readonly class LayeredLayoutService
         private ShortestRoutingService $shortest,
         private TopologicalRoutingService $topology,
         private SketchGeometryService $sketchGeometry,
+        private TraceStraighteningService $straightening,
         private LayeredSvgService $svg,
     ) {
     }
@@ -61,10 +66,10 @@ final readonly class LayeredLayoutService
         if ($routing === LayerRouting::Short) {
             $grid = new RoutingGrid($base, self::SCALE);
 
-            return $this->toDrawing($grid, $this->shortest->route($grid, $upper));
+            return $this->straightening->straighten($this->toDrawing($grid, $this->shortest->route($grid, $upper)));
         }
 
-        return $this->routeExact($base, $upper);
+        return $this->straightening->straighten($this->routeExact($base, $upper));
     }
 
     /**
@@ -102,9 +107,22 @@ final readonly class LayeredLayoutService
         $sketchYs = [];
 
         foreach ($upper as $layer) {
-            [$rotation, $order, $extra] = $this->getPlan($layer, $base->vertexes);
-            $sketch = new RoutingSketch($grid->pads, $frame);
-            $this->topology->route($sketch, $rotation, $order);
+            [$rotations, $order, $extra] = $this->getPlan($layer, $base->vertexes);
+            $sketch = null;
+
+            // Из укладок-кандидатов — та, при которой дорожки короче.
+            foreach ($rotations as $rotation) {
+                $candidate = new RoutingSketch($grid->pads, $frame);
+                $this->topology->route($candidate, $rotation, $order);
+
+                if ($sketch === null || $candidate->length() < $sketch->length()) {
+                    $sketch = $candidate;
+                }
+            }
+
+            if ($sketch === null) {
+                continue;
+            }
 
             [$xs, $ys, $traces] = $this->sketchGeometry->layout($sketch);
             $layouts[] = [$xs, $ys, $traces, $extra];
@@ -207,16 +225,14 @@ final readonly class LayeredLayoutService
      * ближайшими вершинами кусков — мосты плоскости не нарушают, — иначе
      * один кусок мог бы запереть вершину другого.
      *
-     * Из укладки и её зеркала берётся та, где порядок рёбер вокруг вершин
-     * чаще совпадает с тем, в какую сторону от вершины стоят соседи: иначе
-     * дорожкам приходится обматываться вокруг чужих площадок. Остов —
+     * Остов —
      * кратчайший по расстоянию между площадками, и короткие рёбра идут
      * раньше: короткая дорожка задаёт обход площадок так, как они стоят.
      *
      * @param array<int, array<int, true>> $layer
      * @param array<int, Point2D> $positions где стоят площадки
      *
-     * @return array{array<int, list<int>>, list<array{int, int}>, array<string, true>} укладка, порядок, вспомогательные рёбра
+     * @return array{list<array<int, list<int>>>, list<array{int, int}>, array<string, true>} укладки-кандидаты, порядок, вспомогательные рёбра
      *
      * @throws Exception
      */
@@ -250,12 +266,19 @@ final readonly class LayeredLayoutService
         }
 
         ksort($graph);
-        $layout = $this->planar->connectionsToCoordinates($graph, new SliceAggregate(new ZeroSlice()));
-        $rotation = $this->embedding->fromLayout($layout, $graph)->rotation;
-        $mirror = array_map(array_reverse(...), $rotation);
+        $rotations = [];
 
-        if ($this->getAgreement($mirror, $positions) > $this->getAgreement($rotation, $positions)) {
-            $rotation = $mirror;
+        // Укладок у слоя бывает много, и неудобная для площадок заставляет
+        // дорожки огибать чужие площадки. Перебираются несколько — разные
+        // выборы среза и каждая со своим зеркалом; повторы отбрасываются.
+        for ($seed = 0; $seed < self::CANDIDATES; $seed++) {
+            $slice = new SliceAggregate($seed === 0 ? new ZeroSlice() : new SeededSlice($seed));
+            $layout = $this->planar->connectionsToCoordinates($graph, $slice);
+            $rotation = $this->embedding->fromLayout($layout, $graph)->rotation;
+
+            foreach ([$rotation, array_map(array_reverse(...), $rotation)] as $candidate) {
+                $rotations[serialize($candidate)] = $candidate;
+            }
         }
 
         $edges = [];
@@ -287,7 +310,7 @@ final readonly class LayeredLayoutService
             }
         }
 
-        return [$rotation, [...$tree, ...$rest], $extra];
+        return [array_values($rotations), [...$tree, ...$rest], $extra];
     }
 
     /**
@@ -302,39 +325,6 @@ final readonly class LayeredLayoutService
         }
 
         return $vertex;
-    }
-
-    /**
-     * Сколько раз порядок рёбер вокруг вершины совпадает с порядком
-     * соседей по углу: следующий по укладке — следующий и по углу.
-     *
-     * @param array<int, list<int>> $rotation
-     * @param array<int, Point2D> $positions
-     */
-    private function getAgreement(array $rotation, array $positions): int
-    {
-        $agreement = 0;
-
-        foreach ($rotation as $vertex => $around) {
-            $byAngle = $around;
-            $center = $positions[$vertex];
-            usort($byAngle, static fn (int $a, int $b): int => atan2($positions[$a]->y - $center->y, $positions[$a]->x - $center->x)
-                <=> atan2($positions[$b]->y - $center->y, $positions[$b]->x - $center->x));
-            $next = [];
-            $count = count($byAngle);
-
-            foreach ($byAngle as $index => $neighbour) {
-                $next[$neighbour] = $byAngle[($index + 1) % $count];
-            }
-
-            foreach ($around as $index => $neighbour) {
-                if ($next[$neighbour] === $around[($index + 1) % $count]) {
-                    $agreement++;
-                }
-            }
-        }
-
-        return $agreement;
     }
 
     /**
