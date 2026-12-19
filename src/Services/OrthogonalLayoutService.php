@@ -33,6 +33,7 @@ final readonly class OrthogonalLayoutService
 
     public function __construct(
         private PlanarService $planar,
+        private GeometryService $geometry,
         private EmbeddingService $embedding,
         private OrthogonalShapeService $shape,
         private OrthogonalCompactionService $compaction,
@@ -54,6 +55,7 @@ final readonly class OrthogonalLayoutService
         $layout = $this->planar->connectionsToCoordinates($connections, $slice, outerFace: $outerFace);
         $vertexes = [];
         $edges = [];
+        $boxes = [];
         $bends = 0;
         $left = 0.0;
 
@@ -68,21 +70,178 @@ final readonly class OrthogonalLayoutService
                 continue;
             }
 
-            $embedding = $this->embedding->fromLayout(array_intersect_key($layout, $component), $part);
-            $shape = $this->shape->shape($embedding);
-            $drawing = $this->compaction->compact($embedding, $shape);
-            $minX = min([INF, ...array_map(static fn (Point2D $point): float => $point->x, array_values($drawing->vertexes))]);
+            $drawing = $this->drawComponent($part, array_intersect_key($layout, $component));
+            $minX = min([INF, ...array_map(static fn (Point2D $point): float => $point->x, [
+                ...array_values($drawing->vertexes),
+                ...array_merge([], ...array_values($drawing->boxes)),
+                ...array_merge([], ...array_values($drawing->edges)),
+            ])]);
             $shift = static fn (Point2D $point): Point2D => new Point2D($point->x - $minX + $left, $point->y);
             $vertexes += array_map($shift, $drawing->vertexes);
             $edges += array_map(static fn (array $polyline): array => array_map($shift, $polyline), $drawing->edges);
+            $boxes += array_map(static fn (array $box): array => [$shift($box[0]), $shift($box[1])], $drawing->boxes);
             $bends += $drawing->bends;
             $left += $drawing->width() + self::GAP + 1;
         }
 
         ksort($vertexes);
         ksort($edges);
+        ksort($boxes);
 
-        return new OrthogonalDrawing($vertexes, $edges, $bends);
+        return new OrthogonalDrawing($vertexes, $edges, $bends, $boxes);
+    }
+
+    /**
+     * Один связный кусок.
+     *
+     * Вершина, у которой рёбер больше четырёх, раздувается в цикл из
+     * стольких же вспомогательных вершин — по одной на ребро, в том же
+     * порядке вокруг, — и грань внутри цикла рисуется прямоугольником без
+     * изломов на сторонах. У каждой вспомогательной вершины три ребра:
+     * два по циклу и одно своё, поэтому на сетке ей места хватает. Цикл
+     * ставится в обычном рисунке на маленькой окружности вокруг вершины —
+     * так мала, что ничего чужого в неё не попадает, — и укладка остаётся
+     * той же.
+     *
+     * @param array<int, array<int, true>> $part
+     * @param array<int, Point2D> $layout
+     *
+     * @throws IncompatibleConstraintException
+     */
+    private function drawComponent(array $part, array $layout): OrthogonalDrawing
+    {
+        $big = array_filter($part, static fn (array $neighbours): bool => count($neighbours) > 4);
+
+        if ($big === []) {
+            $embedding = $this->embedding->fromLayout($layout, $part);
+
+            return $this->compaction->compact($embedding, $this->shape->shape($embedding));
+        }
+
+        $radius = $this->getPortRadius($part, $layout);
+        $next = max([0, ...array_keys($part)]) + 1;
+        $ports = [];
+        $coordinates = $layout;
+
+        foreach ($big as $vertex => $neighbours) {
+            foreach (array_keys($neighbours) as $neighbour) {
+                $from = $layout[$vertex];
+                $to = $layout[$neighbour];
+                $length = $this->geometry->distance($from, $to);
+                $ports[$vertex][$neighbour] = $next;
+                $coordinates[$next] = new Point2D(
+                    $from->x + ($to->x - $from->x) / $length * $radius,
+                    $from->y + ($to->y - $from->y) / $length * $radius,
+                );
+                $next++;
+            }
+
+            unset($coordinates[$vertex]);
+        }
+
+        $end = static fn (int $vertex, int $neighbour): int => $ports[$vertex][$neighbour] ?? $vertex;
+        $connections = [];
+
+        foreach ($part as $vertex => $neighbours) {
+            foreach (array_keys($neighbours) as $neighbour) {
+                $connections[$end($vertex, $neighbour)][$end($neighbour, $vertex)] = true;
+            }
+        }
+
+        foreach ($ports as $vertex => $around) {
+            $order = array_values($around);
+            usort($order, static fn (int $a, int $b): int => atan2($coordinates[$a]->y - $layout[$vertex]->y, $coordinates[$a]->x - $layout[$vertex]->x)
+                <=> atan2($coordinates[$b]->y - $layout[$vertex]->y, $coordinates[$b]->x - $layout[$vertex]->x));
+            $count = count($order);
+
+            for ($i = 0; $i < $count; $i++) {
+                $connections[$order[$i]][$order[($i + 1) % $count]] = true;
+                $connections[$order[($i + 1) % $count]][$order[$i]] = true;
+            }
+        }
+
+        ksort($connections);
+        $embedding = $this->embedding->fromLayout($coordinates, $connections);
+        $boxFaces = [];
+
+        foreach ($ports as $around) {
+            $wanted = array_values($around);
+            sort($wanted);
+
+            foreach ($embedding->faces as $face => $walk) {
+                $sorted = $walk;
+                sort($sorted);
+
+                if ($face !== $embedding->outer && $sorted === $wanted) {
+                    $boxFaces[] = $face;
+                }
+            }
+        }
+
+        $drawing = $this->compaction->compact($embedding, $this->shape->shape($embedding, $boxFaces));
+        $vertexes = [];
+        $boxes = [];
+
+        foreach (array_keys($part) as $vertex) {
+            if (! isset($ports[$vertex])) {
+                $vertexes[$vertex] = $drawing->vertexes[$vertex];
+
+                continue;
+            }
+
+            $points = array_map(static fn (int $port): Point2D => $drawing->vertexes[$port], array_values($ports[$vertex]));
+            $xs = array_map(static fn (Point2D $point): float => $point->x, $points);
+            $ys = array_map(static fn (Point2D $point): float => $point->y, $points);
+            $boxes[$vertex] = [new Point2D(min($xs), min($ys)), new Point2D(max($xs), max($ys))];
+            $vertexes[$vertex] = new Point2D((min($xs) + max($xs)) / 2, (min($ys) + max($ys)) / 2);
+        }
+
+        $edges = [];
+
+        foreach ($part as $vertex => $neighbours) {
+            foreach (array_keys($neighbours) as $neighbour) {
+                if ($vertex > $neighbour) {
+                    continue;
+                }
+
+                [$a, $b] = [$end($vertex, $neighbour), $end($neighbour, $vertex)];
+                $polyline = $drawing->edges[min($a, $b).'-'.max($a, $b)];
+                $edges[$vertex.'-'.$neighbour] = $a < $b ? $polyline : array_reverse($polyline);
+            }
+        }
+
+        return new OrthogonalDrawing($vertexes, $edges, $drawing->bends, $boxes);
+    }
+
+    /**
+     * Радиус окружности вокруг вершины, на которой встанут её
+     * вспомогательные вершины: меньше трети просвета рисунка, чтобы
+     * в окружность не попало ничего чужого.
+     *
+     * @param array<int, array<int, true>> $part
+     * @param array<int, Point2D> $layout
+     */
+    private function getPortRadius(array $part, array $layout): float
+    {
+        $smallest = INF;
+
+        foreach ($layout as $vertex => $point) {
+            foreach ($layout as $other => $place) {
+                if ($vertex !== $other) {
+                    $smallest = min($smallest, $this->geometry->distance($point, $place));
+                }
+            }
+
+            foreach ($part as $from => $neighbours) {
+                foreach (array_keys($neighbours) as $to) {
+                    if ($from < $to && $vertex !== $from && $vertex !== $to) {
+                        $smallest = min($smallest, $this->geometry->distanceToSegment($point, $layout[$from], $layout[$to]));
+                    }
+                }
+            }
+        }
+
+        return $smallest / 3;
     }
 
     /**

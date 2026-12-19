@@ -9,17 +9,23 @@ use EugeneErg\Graphs\ValueObjects\Point2D;
 /**
  * Ортогональный рисунок: вершины в целых точках сетки, рёбра — ломаные
  * из горизонтальных и вертикальных отрезков.
+ *
+ * Вершина, у которой рёбер больше четырёх, — прямоугольник: у точки на
+ * сетке четыре стороны, а у прямоугольника места хватает всем. Её место
+ * в `vertexes` — середина прямоугольника, рёбра начинаются на его краю.
  */
 final readonly class OrthogonalDrawing
 {
     /**
      * @param array<int, Point2D> $vertexes целые координаты
      * @param array<string, list<Point2D>> $edges ребро «a-b» (a < b) => точки от a к b, с изломами
+     * @param array<int, array{Point2D, Point2D}> $boxes вершина-прямоугольник => нижний левый и верхний правый углы
      */
     public function __construct(
         public array $vertexes,
         public array $edges,
         public int $bends,
+        public array $boxes = [],
     ) {
     }
 
@@ -42,6 +48,10 @@ final readonly class OrthogonalDrawing
      */
     private function points(): array
     {
-        return [...array_values($this->vertexes), ...array_merge(...array_values($this->edges))];
+        return [
+            ...array_values($this->vertexes),
+            ...array_merge([], ...array_values($this->edges)),
+            ...array_merge([], ...array_values($this->boxes)),
+        ];
     }
 }

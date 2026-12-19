@@ -95,6 +95,7 @@ final class PlanarServiceFactory
     {
         return new OrthogonalLayoutService(
             $this->create($relaxation),
+            $this->geometry(),
             new EmbeddingService($this->geometry()),
             new OrthogonalShapeService(new MinCostFlowService()),
             new OrthogonalCompactionService(),

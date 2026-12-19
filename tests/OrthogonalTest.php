@@ -6,7 +6,6 @@ namespace Tests;
 
 use DOMDocument;
 use EugeneErg\Graphs\Aggregates\SliceAggregate;
-use EugeneErg\Graphs\Exceptions\IncompatibleConstraintException;
 use EugeneErg\Graphs\Services\EmbeddingService;
 use EugeneErg\Graphs\Services\MinCostFlowService;
 use EugeneErg\Graphs\ValueObjects\Constraint\OuterFace;
@@ -49,12 +48,12 @@ final class OrthogonalTest extends AbstractTestCase
         yield 'развилка' => [self::getForkedTree()];
         yield 'несвязный' => [self::getSimpleTriangle() + self::getRectangle(3)];
 
-        // Случайные плоские графы до десяти вершин, у которых у каждой
-        // вершины не больше четырёх рёбер.
+        // Случайные плоские графы до десяти вершин; у кого рёбер больше
+        // четырёх, тот прямоугольник.
         for ($seed = 0; $seed < 200; $seed++) {
             [$kind, $connections] = (new RandomGraphs($seed))->planar();
 
-            if (count($connections) <= 10 && max([0, ...array_map(count(...), $connections)]) <= 4) {
+            if (count($connections) <= 10) {
                 yield sprintf('seed %d, %s', $seed, $kind) => [$connections];
             }
         }
@@ -99,15 +98,44 @@ final class OrthogonalTest extends AbstractTestCase
         );
     }
 
-    public function testFiveEdgesAtOneVertexAreExplained(): void
+    /**
+     * У вершины больше четырёх рёбер — она прямоугольник, рёбра подходят
+     * к его краю, внутрь прямоугольника ничего не заходит.
+     *
+     * @param array<int, array<int, true>> $connections
+     */
+    #[DataProvider('getCrowdedGraphs')]
+    public function testCrowdedVertexBecomesABox(array $connections): void
     {
-        $this->expectException(IncompatibleConstraintException::class);
-        $this->expectExceptionMessageMatches('/У вершины 0 5 рёбер/');
+        $drawing = self::factory()->orthogonal()->connectionsToDrawing($connections, new SliceAggregate(new ZeroSlice()));
+        $crowded = array_keys(array_filter($connections, static fn (array $neighbours): bool => count($neighbours) > 4));
 
-        self::factory()->orthogonal()->connectionsToDrawing(
-            self::edgesToConnections([[0, 1], [0, 2], [0, 3], [0, 4], [0, 5]]),
-            new SliceAggregate(new ZeroSlice()),
-        );
+        self::assertNotSame([], $crowded);
+        self::assertSame($crowded, array_keys($drawing->boxes));
+        self::assertValid($drawing);
+    }
+
+    /**
+     * @return array<string, array{array<int, array<int, true>>}>
+     */
+    public static function getCrowdedGraphs(): array
+    {
+        return [
+            'звезда из пяти' => [self::edgesToConnections([[0, 1], [0, 2], [0, 3], [0, 4], [0, 5]])],
+            'колесо из шести' => [self::edgesToConnections([
+                [0, 1], [0, 2], [0, 3], [0, 4], [0, 5], [0, 6],
+                [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 1],
+            ])],
+            // Две большие вершины рядом: ребро между ними идёт от края до края.
+            'две звезды' => [self::edgesToConnections([
+                [0, 1], [0, 2], [0, 3], [0, 4], [0, 5],
+                [5, 6], [5, 7], [5, 8], [5, 9],
+            ])],
+            'два колеса бок о бок' => [self::edgesToConnections([
+                [0, 1], [0, 2], [0, 3], [0, 4], [0, 5], [1, 2], [2, 3], [3, 4], [4, 5], [5, 1],
+                [6, 2], [6, 3], [6, 7], [6, 8], [6, 9], [2, 7], [7, 8], [8, 9], [9, 3],
+            ])],
+        ];
     }
 
     public function testChosenOuterFaceIsKept(): void
@@ -187,8 +215,8 @@ final class OrthogonalTest extends AbstractTestCase
 
         foreach ($drawing->edges as $key => $polyline) {
             [$a, $b] = array_map(intval(...), explode('-', $key));
-            self::assertEquals($drawing->vertexes[$a], $polyline[0]);
-            self::assertEquals($drawing->vertexes[$b], $polyline[count($polyline) - 1]);
+            self::assertEndsAt($drawing, $a, $polyline[0]);
+            self::assertEndsAt($drawing, $b, $polyline[count($polyline) - 1]);
 
             for ($i = 0; $i + 1 < count($polyline); $i++) {
                 [$from, $to] = [$polyline[$i], $polyline[$i + 1]];
@@ -200,6 +228,27 @@ final class OrthogonalTest extends AbstractTestCase
         $places = [];
 
         foreach ($drawing->vertexes as $vertex => $point) {
+            if (isset($drawing->boxes[$vertex])) {
+                [$low, $high] = $drawing->boxes[$vertex];
+
+                foreach ($segments as [$key, $from, $to]) {
+                    $own = in_array($vertex, array_map(intval(...), explode('-', $key)), true);
+                    // Своё ребро касается края, чужое — не касается вовсе.
+                    self::assertFalse(
+                        $own ? self::entersBox($from, $to, $low, $high) : self::touches($from, $to, $low, $high),
+                        sprintf('Ребро %s заходит в прямоугольник %d.', $key, $vertex),
+                    );
+                }
+
+                foreach ($drawing->vertexes as $other => $place) {
+                    if ($other !== $vertex) {
+                        self::assertFalse(self::touches($place, $place, $low, $high), sprintf('Вершина %d в прямоугольнике %d.', $other, $vertex));
+                    }
+                }
+
+                continue;
+            }
+
             self::assertSame(round($point->x), $point->x);
             self::assertSame(round($point->y), $point->y);
             $place = $point->x.','.$point->y;
@@ -229,12 +278,43 @@ final class OrthogonalTest extends AbstractTestCase
 
                 foreach ($shared as $vertex) {
                     $point = $drawing->vertexes[(int) $vertex];
-                    $allowed = $allowed || (($a == $point || $b == $point) && ($c == $point || $d == $point));
+                    $allowed = $allowed || (! isset($drawing->boxes[(int) $vertex])
+                        && ($a == $point || $b == $point) && ($c == $point || $d == $point));
                 }
 
                 self::assertTrue($allowed, sprintf('Рёбра %s и %s пересекаются.', $first, $second));
             }
         }
+    }
+
+    /**
+     * Конец ребра — в самой вершине или, если она прямоугольник, на его краю.
+     */
+    private static function assertEndsAt(OrthogonalDrawing $drawing, int $vertex, Point2D $end): void
+    {
+        if (! isset($drawing->boxes[$vertex])) {
+            self::assertEquals($drawing->vertexes[$vertex], $end);
+
+            return;
+        }
+
+        [$low, $high] = $drawing->boxes[$vertex];
+        $inside = $end->x >= $low->x && $end->x <= $high->x && $end->y >= $low->y && $end->y <= $high->y;
+        $edge = in_array($end->x, [$low->x, $high->x], true) || in_array($end->y, [$low->y, $high->y], true);
+        self::assertTrue($inside && $edge, sprintf('Ребро начинается не на краю прямоугольника %d.', $vertex));
+    }
+
+    /**
+     * Заходит ли отрезок внутрь прямоугольника (край не в счёт).
+     */
+    private static function entersBox(Point2D $a, Point2D $b, Point2D $low, Point2D $high): bool
+    {
+        return max(min($a->x, $b->x), $low->x) < min(max($a->x, $b->x), $high->x)
+            && max(min($a->y, $b->y), $low->y) < min(max($a->y, $b->y), $high->y)
+            || ($a->x === $b->x && $a->x > $low->x && $a->x < $high->x
+                && max(min($a->y, $b->y), $low->y) < min(max($a->y, $b->y), $high->y))
+            || ($a->y === $b->y && $a->y > $low->y && $a->y < $high->y
+                && max(min($a->x, $b->x), $low->x) < min(max($a->x, $b->x), $high->x));
     }
 
     /**

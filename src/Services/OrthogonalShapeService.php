@@ -30,10 +30,18 @@ final readonly class OrthogonalShapeService
     }
 
     /**
+     * @param list<int> $boxes грани, которые должны выйти прямоугольниками без
+     *                         изломов на сторонах: так рисуется вершина, у которой рёбер больше
+     *                         четырёх (`OrthogonalLayoutService`). Угол внутри такой грани — прямой
+     *                         или развёрнутый, ничего больше; сумма углов сама даёт ровно
+     *                         четыре прямых.
+     *
      * @throws IncompatibleConstraintException
      */
-    public function shape(Embedding $embedding): OrthogonalShape
+    public function shape(Embedding $embedding, array $boxes = []): OrthogonalShape
     {
+        $boxes = array_flip($boxes);
+
         foreach ($embedding->rotation as $vertex => $neighbours) {
             if (count($neighbours) > 4) {
                 throw new IncompatibleConstraintException(sprintf(
@@ -64,7 +72,7 @@ final readonly class OrthogonalShapeService
 
             foreach ($walk as $position => $vertex) {
                 $corners[] = [$face, $position];
-                $arcs[] = [$index[$vertex], $node, 1, 4, 0];
+                $arcs[] = [$index[$vertex], $node, 1, isset($boxes[$face]) ? 2 : 4, 0];
             }
 
             foreach ($embedding->halfEdges($face) as [$from, $to]) {
@@ -74,15 +82,19 @@ final readonly class OrthogonalShapeService
 
         $angleArcs = count($arcs);
         $bendArcs = [];
+        $bendIndex = [];
 
         foreach ($owner as $from => $targets) {
             foreach ($targets as $to => $face) {
                 $other = $owner[$to][$from];
 
-                if ($other === $face) {
+                if ($other === $face || isset($boxes[$face]) || isset($boxes[$other])) {
                     // Мост: обе стороны — одна грань, изломы ничего не дают.
+                    // Сторона прямоугольника-вершины прямая по определению.
                     continue;
                 }
+
+                $bendIndex[$from][$to] = count($bendArcs);
 
                 // Излом на полуребре from>to, прямой со стороны его грани.
                 $bendArcs[] = [$from, $to];
@@ -101,7 +113,7 @@ final readonly class OrthogonalShapeService
 
         foreach ($bendArcs as $number => [$from, $to]) {
             $convex = $flow[$angleArcs + $number];
-            $reflex = $flow[$angleArcs + array_search([$to, $from], $bendArcs, true)];
+            $reflex = $flow[$angleArcs + $bendIndex[$to][$from]];
             // Со стороны своей грани сначала свои прямые изломы, потом чужие:
             // с другой стороны то же правило даёт ту же цепочку задом наперёд.
             $bends[OrthogonalShape::halfEdge($from, $to)] = [
