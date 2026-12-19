@@ -28,15 +28,15 @@ use Exception;
  * непрерывное взаимно однозначное отображение, поэтому рёбра по дороге
  * друг друга не пересекают.
  *
- * Разворачивается сфера равновеликой проекцией Ламберта, а не
+ * Разворачивается сфера азимутальной равнопромежуточной проекцией, а не
  * стереографической. Стереографическая уводит полюс в бесконечность: ребро,
  * через которое он проходит, улетает за край, а всё остальное сжимается
- * в точку. У Ламберта полюс ложится на край круга, площади не меняются,
- * и картинка всё время одного размера.
+ * в точку. Здесь полюс ложится на край круга, и картинка всё время одного
+ * размера.
  *
- * После поворота рисунок кривой: рёбра — дуги, выбранное поле — круг по
- * краю. Дальше он выпрямляется в обычную укладку с этим полем снаружи,
- * повёрнутую и отмасштабированную так, чтобы ехать было как можно меньше.
+ * Выпрямляется рисунок на ходу: к концу поворота он перетекает на сфере
+ * в итоговую укладку, и последний кадр — ровно она. Начинается и кончается
+ * выворачивание прямыми рёбрами, без отдельного шага выпрямления.
  */
 final readonly class InsideOutService
 {
@@ -48,8 +48,15 @@ final readonly class InsideOutService
      */
     private const float SPREAD = 2 * 130 / 180;
 
-    /** Доля времени на поворот; остальное — на выпрямление. */
-    private const float TURN_SHARE = 0.72;
+    /**
+     * Позже этой доли поворота выпрямление не начинается, даже если полюс
+     * проходит через ребро у самого конца: иначе выпрямлять пришлось бы
+     * рывком.
+     */
+    private const float SETTLE_LATEST = 0.8;
+
+    /** Итоговая укладка не выходит за этот радиус: круг проекции — радиуса 2. */
+    private const float TARGET_LIMIT = 1.95;
 
     /**
      * Ребро, через которое проходит полюс, режется надвое в этой доле от
@@ -95,8 +102,7 @@ final readonly class InsideOutService
     public function __construct(
         private PlanarService $planar,
         private GeometryService $geometry,
-        private int $turnFrames = 40,
-        private int $straightenFrames = 16,
+        private int $turnFrames = 56,
         private int $edgeSamples = 24,
     ) {
     }
@@ -136,20 +142,15 @@ final readonly class InsideOutService
         $crossings = $this->getCrossings($plane, $edges, $turn);
         $samples = $this->getSamples($crossings, $edges);
         $moments = $this->getTurnMoments($crossings, $turn[1]);
+        $target = $this->getTarget($after, $plane, $turn);
+        $settle = $this->getSettleStart($crossings);
         $frames = [];
 
         foreach ($moments as $moment) {
-            $frames[] = $this->getTurnFrame($plane, $edges, $samples, $turn, $moment);
+            $frames[] = $this->getTurnFrame($plane, $target, $edges, $samples, $turn, $moment, $settle);
         }
 
         $frames = $this->fade($frames, $moments, $crossings);
-        $turned = $frames[count($frames) - 1];
-        $target = $this->align($after, $turned->vertexes);
-
-        for ($i = 1; $i <= $this->straightenFrames; $i++) {
-            $share = $i / $this->straightenFrames;
-            $frames[] = $this->blend($turned, $target, $edges, $samples, self::ease($share), self::TURN_SHARE + (1 - self::TURN_SHARE) * $share);
-        }
 
         return array_map(fn (InsideOutFrame $frame): InsideOutFrame => $this->scale($frame, $radius / 2), $frames);
     }
@@ -528,26 +529,119 @@ final readonly class InsideOutService
     }
 
     /**
+     * Итоговая укладка там, где кончится поворот: повёрнутая, отражённая
+     * и отмасштабированная так, чтобы как можно ближе лечь на исходную,
+     * провёрнутую сферой целиком. Тогда выпрямляться почти нечего.
+     *
+     * @param array<int, Point2D> $after
      * @param array<int, Point2D> $plane
+     * @param array{array{float, float, float}, float} $turn
+     *
+     * @return array<int, Point2D>
+     */
+    private function getTarget(array $after, array $plane, array $turn): array
+    {
+        [$axis, $angle] = $turn;
+        $turned = array_map(static fn (Point2D $point): Point2D => self::down(self::rotate(self::up($point), $axis, $angle)), $plane);
+        $target = $this->align($after, $turned);
+        $farthest = 0.0;
+
+        foreach ($target as $point) {
+            $farthest = max($farthest, hypot($point->x, $point->y));
+        }
+
+        // Круг проекции — радиуса 2: всё, что за ним, на сферу не ляжет.
+        $factor = $farthest > self::TARGET_LIMIT ? self::TARGET_LIMIT / $farthest : 1.0;
+
+        return array_map(static fn (Point2D $point): Point2D => new Point2D($point->x * $factor, $point->y * $factor), $target);
+    }
+
+    /**
+     * С какой доли поворота рисунок начинает ложиться в итоговую укладку:
+     * сразу после последнего прохода полюса через ребро. Раньше нельзя —
+     * проход считается по исходному рисунку, и смешанный прошёл бы его
+     * в другой момент, не там, где кадры гуще.
+     *
+     * @param array<string, list<array{float, float}>> $crossings
+     */
+    private function getSettleStart(array $crossings): float
+    {
+        $last = 0.0;
+
+        foreach ($crossings as $passes) {
+            foreach ($passes as [, $pass]) {
+                $last = max($last, $pass + self::FADE_WINDOW);
+            }
+        }
+
+        return min($last, self::SETTLE_LATEST);
+    }
+
+    /**
+     * Кадр поворота. Рисунок на сфере — смесь двух: исходного, повёрнутого
+     * на долю угла, и итогового, повёрнутого назад на остаток угла. В начале
+     * весь вес у исходного, и кадр — ровно исходная укладка; к концу вес
+     * переходит к итоговому, и последний кадр — ровно она. Так рисунок
+     * выпрямляется на ходу, пока сфера доворачивается, а не отдельным шагом
+     * после: и начинается, и кончается выворачивание прямыми рёбрами.
+     *
+     * @param array<int, Point2D> $plane
+     * @param array<int, Point2D> $target
      * @param array<string, array{int, int}> $edges
      * @param array<string, list<list<float>>> $samples
      * @param array{array{float, float, float}, float} $turn
      */
-    private function getTurnFrame(array $plane, array $edges, array $samples, array $turn, float $moment): InsideOutFrame
-    {
+    private function getTurnFrame(
+        array $plane,
+        array $target,
+        array $edges,
+        array $samples,
+        array $turn,
+        float $moment,
+        float $settle,
+    ): InsideOutFrame {
         [$axis, $angle] = $turn;
-        $move = static fn (Point2D $point): Point2D => self::down(self::rotate(self::up($point), $axis, $angle * $moment));
-        $vertexes = array_map($move, $plane);
+        $weight = $moment <= $settle ? 0.0 : self::ease(($moment - $settle) / (1 - $settle));
+        $place = static function (Point2D $from, Point2D $to) use ($axis, $angle, $moment, $weight): Point2D {
+            $start = self::rotate(self::up($from), $axis, $angle * $moment);
+
+            if ($weight <= 0.0) {
+                return self::down($start);
+            }
+
+            $end = self::rotate(self::up($to), $axis, $angle * ($moment - 1));
+            $mixed = [
+                $start[0] * (1 - $weight) + $end[0] * $weight,
+                $start[1] * (1 - $weight) + $end[1] * $weight,
+                $start[2] * (1 - $weight) + $end[2] * $weight,
+            ];
+            $length = sqrt(self::dot($mixed, $mixed));
+
+            return self::down($length > 1e-12 ? [$mixed[0] / $length, $mixed[1] / $length, $mixed[2] / $length] : $end);
+        };
+        $vertexes = [];
+
+        foreach ($plane as $vertex => $point) {
+            $vertexes[$vertex] = $place($point, $target[$vertex]);
+        }
+
         $paths = [];
 
         foreach ($edges as $key => [$a, $b]) {
+            $at = static fn (float $share): Point2D => match (true) {
+                // Концы — ровно в вершинах, без погрешности счёта.
+                $share <= 0.0 => $vertexes[$a],
+                $share >= 1.0 => $vertexes[$b],
+                default => $place(self::lerp($plane[$a], $plane[$b], $share), self::lerp($target[$a], $target[$b], $share)),
+            };
+
             foreach ($samples[$key] as $part) {
-                $paths[$key][] = $this->getCurve($part, $move, $plane[$a], $plane[$b], $vertexes[$a], $vertexes[$b]);
+                $paths[$key][] = $this->getCurve($part, $at);
             }
         }
 
-        // Время поворота идёт с разгоном: доля угла — это ease(доля времени).
-        $time = self::TURN_SHARE * acos(max(-1.0, min(1.0, 1 - 2 * $moment))) / M_PI;
+        // Время идёт с разгоном и торможением: доля угла — ease(доля времени).
+        $time = acos(max(-1.0, min(1.0, 1 - 2 * $moment))) / M_PI;
 
         return new InsideOutFrame($time, $vertexes, $paths);
     }
@@ -619,20 +713,15 @@ final readonly class InsideOutService
      * задела бы соседние рёбра, хотя сами рёбра не пересекаются.
      *
      * @param list<float> $part
-     * @param callable(Point2D): Point2D $move
+     * @param callable(float): Point2D $at точка кривой по доле ребра
      *
      * @return list<Point2D>
      */
-    private function getCurve(array $part, callable $move, Point2D $from, Point2D $to, Point2D $start, Point2D $end): array
+    private function getCurve(array $part, callable $at): array
     {
         $count = count($part);
         $first = $part[0];
         $last = $part[$count - 1];
-        $at = static fn (float $share): Point2D => match (true) {
-            $share <= 0.0 => $start,
-            $share >= 1.0 => $end,
-            default => $move(self::lerp($from, $to, $share)),
-        };
         // Кривая считается делением пополам, пока кусок не станет коротким:
         // возле полюса крошечный кусок ребра обегает полкруга, и никакой
         // равномерный шаг по ребру его не поймает.
@@ -749,48 +838,6 @@ final readonly class InsideOutService
 
             return new Point2D($modelCentre->x + $x * $cos - $y * $sin, $modelCentre->y + $x * $sin + $y * $cos);
         }, $layout);
-    }
-
-    /**
-     * @param array<int, Point2D> $target
-     * @param array<string, array{int, int}> $edges
-     * @param array<string, list<list<float>>> $samples
-     */
-    private function blend(InsideOutFrame $from, array $target, array $edges, array $samples, float $share, float $time): InsideOutFrame
-    {
-        $vertexes = [];
-
-        foreach ($from->vertexes as $vertex => $point) {
-            $vertexes[$vertex] = self::lerp($point, $target[$vertex], $share);
-        }
-
-        $paths = [];
-
-        foreach ($edges as $key => [$a, $b]) {
-            $parts = [];
-
-            foreach ($samples[$key] as $index => $part) {
-                // Точки кривой стоят равномерно по её длине, поэтому и на
-                // прямой — равномерно по длине своей половины.
-                $count = count($part);
-                $points = [];
-
-                for ($k = 0; $k < $count; $k++) {
-                    $ratio = $part[0] + ($part[$count - 1] - $part[0]) * $k / ($count - 1);
-                    $points[] = self::lerp(
-                        $from->edges[$key][$index][$k],
-                        self::lerp($target[$a], $target[$b], $ratio),
-                        $share,
-                    );
-                }
-
-                $parts[] = $points;
-            }
-
-            $paths[$key] = $parts;
-        }
-
-        return new InsideOutFrame($time, $vertexes, $paths);
     }
 
     private function scale(InsideOutFrame $frame, float $factor): InsideOutFrame
