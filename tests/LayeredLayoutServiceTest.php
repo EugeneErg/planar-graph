@@ -53,6 +53,24 @@ final class LayeredLayoutServiceTest extends AbstractTestCase
         self::assertValid($graph, $drawing);
     }
 
+    /**
+     * Переразводка выключена по умолчанию, но включается и рисунок
+     * остаётся верным.
+     */
+    public function testRerouteIsAnOption(): void
+    {
+        $graph = self::complete(8);
+        $drawing = self::factory()->layered()->connectionsToDrawing(
+            $graph,
+            new SliceAggregate(new ZeroSlice()),
+            LayerRouting::Exact,
+            reroutePasses: 2,
+        );
+
+        self::assertCount(2, $drawing->layers);
+        self::assertValid($graph, $drawing);
+    }
+
     public function testSvgIsWellFormed(): void
     {
         $svg = self::factory()->layered()->connectionsToSvg(self::complete(6), new SliceAggregate(new ZeroSlice()));

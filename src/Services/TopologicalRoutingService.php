@@ -34,14 +34,14 @@ use SplPriorityQueue;
  */
 final readonly class TopologicalRoutingService
 {
-    /** Сколько раз переразводить все дорожки. */
-    private const int PASSES = 2;
-
     /**
      * @param array<int, list<int>> $rotation укладка слоя: соседи против часовой стрелки
      * @param list<array{int, int}> $order порядок рёбер: сначала остов
+     * @param int $passes сколько раз переразводить все дорожки; переразводка
+     *     удваивает время и на K8–K12 сокращает дорожки лишь на несколько
+     *     процентов, поэтому по умолчанию её нет
      */
-    public function route(RoutingSketch $sketch, array $rotation, array $order): void
+    public function route(RoutingSketch $sketch, array $rotation, array $order, int $passes = 0): void
     {
         $exits = [];
 
@@ -64,7 +64,7 @@ final readonly class TopologicalRoutingService
         // укладка та же, а путь теперь выбран с оглядкой на всех, а не
         // только на тех, кто лёг раньше. Старый путь среди вариантов есть,
         // поэтому новый не длиннее.
-        for ($pass = 0; $pass < self::PASSES; $pass++) {
+        for ($pass = 0; $pass < $passes; $pass++) {
             foreach ($order as [$a, $b]) {
                 $trace = $a.':'.$b;
                 $ids = $sketch->traces()[$trace];
