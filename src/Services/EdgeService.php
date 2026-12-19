@@ -72,8 +72,13 @@ readonly class EdgeService
 
                     $path = $this->findShortEdge($branch, $vertexA, $vertexB, $first || $needOuter);
 
+                    // Новая грань начинается с нетронутого ребра A-B; если
+                    // она не легла, причина — это ребро: без него поиск
+                    // пошёл бы дальше.
+                    $cause = $needOuter ? null : [$vertexA, $vertexB];
+
                     if ($path === null) {
-                        throw new NotPlanarGraphException();
+                        throw $this->notPlanar($cause);
                     }
 
                     foreach ($path as $pos => $vertex) {
@@ -88,7 +93,11 @@ readonly class EdgeService
                         }
                     }
 
-                    $innerVertexes = $this->getInnerVertexes($branch, $path, $outerVertexes, $slice, $trace);
+                    try {
+                        $innerVertexes = $this->getInnerVertexes($branch, $path, $outerVertexes, $slice, $trace);
+                    } catch (NotPlanarGraphException) {
+                        throw $this->notPlanar($cause);
+                    }
 
                     if (
                         $first
@@ -103,7 +112,7 @@ readonly class EdgeService
                     // поверхность не в сферу, а в тор или лист Мёбиуса.
                     if ($needOuter) {
                         if (! $holes->close($path)) {
-                            throw new NotPlanarGraphException();
+                            throw $this->notPlanar($cause);
                         }
                     } elseif ($first) {
                         $holes->add($path);
@@ -112,7 +121,7 @@ readonly class EdgeService
                         $outerVertexes,
                         static fn (int $a, int $b): bool => $branch->hasValue($a, $b) && $branch->getValue($a, $b) === 2,
                     )) {
-                        throw new NotPlanarGraphException();
+                        throw $this->notPlanar($cause);
                     }
 
                     $first = false;
@@ -169,6 +178,14 @@ readonly class EdgeService
         }
 
         return new TreeEdge(new Edge($outerEdge), $resultChildren);
+    }
+
+    /**
+     * @param array{int, int}|null $cause
+     */
+    private function notPlanar(?array $cause): NotPlanarGraphException
+    {
+        return $cause === null ? new NotPlanarGraphException() : NotPlanarGraphException::onEdge($cause);
     }
 
     /**

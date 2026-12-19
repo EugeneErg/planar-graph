@@ -408,44 +408,4 @@ final class PlanarServiceTest extends AbstractTestCase
     {
         return $this->built($connections)[0];
     }
-
-    /**
-     * @return array<int, array<int, true>>
-     */
-    private static function getK5(): array
-    {
-        $edges = [];
-
-        for ($a = 0; $a < 5; $a++) {
-            for ($b = $a + 1; $b < 5; $b++) {
-                $edges[] = [$a, $b];
-            }
-        }
-
-        return self::edgesToConnections($edges);
-    }
-
-    /**
-     * @return array<int, array<int, true>>
-     */
-    private static function getK33(): array
-    {
-        return self::edgesToConnections(self::getK33Edges());
-    }
-
-    /**
-     * @return list<array{int, int}>
-     */
-    private static function getK33Edges(): array
-    {
-        $edges = [];
-
-        foreach ([0, 1, 2] as $a) {
-            foreach ([3, 4, 5] as $b) {
-                $edges[] = [$a, $b];
-            }
-        }
-
-        return $edges;
-    }
 }

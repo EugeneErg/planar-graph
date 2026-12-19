@@ -72,6 +72,26 @@ readonly class PlanarService
     }
 
     /**
+     * Проверить, что граф плоский, не строя координат: найти грани каждого
+     * куска.
+     *
+     * @param array<int, array<int, true>> $connections
+     *
+     * @throws NotPlanarGraphException с ребром, которому не нашлось грани
+     * @throws InvalidConnectionException
+     * @throws InvalidVertexValueException
+     * @throws Exception
+     */
+    public function assertPlanar(array $connections, SliceAggregate $sliceAggregate): void
+    {
+        $graph = $this->graphService->createFromConnections($connections);
+
+        foreach ($this->graphService->splitGraphOnDisconnected($graph) as $subGraph) {
+            $this->getComponentFaces($subGraph, $sliceAggregate);
+        }
+    }
+
+    /**
      * Все состояния укладки по порядку. Нулевой кадр — исходный клубок:
      * все вершины на одной окружности в порядке номеров.
      *
