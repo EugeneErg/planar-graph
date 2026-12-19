@@ -60,6 +60,7 @@ php-cs-fixer. Внешних зависимостей в рантайме нет
 | весь конвейер до картинки | `PlanarAnimationService` = `PlanarService` + `StoryService` + `SvgService` |
 | сборка сервисов | `PlanarServiceFactory` |
 | выбор варианта укладки | `SliceAggregate`, `SliceInterface` и его реализации |
+| условия пользователя: внешнее поле; невыполнимое — исключение с причиной | `Constraint\OuterFace`, `IncompatibleConstraintException`, `PlanarService::getOuterFaceKey` |
 
 ## Ключевой поток
 
