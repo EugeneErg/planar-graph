@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Graphs\Services;
 
 use EugeneErg\Graphs\Aggregates\Canvas;
-use EugeneErg\Graphs\Aggregates\FaceSides;
+use EugeneErg\Graphs\Aggregates\Holes;
 use EugeneErg\Graphs\Aggregates\SliceAggregate;
 use EugeneErg\Graphs\Aggregates\Trace;
 use EugeneErg\Graphs\Exceptions\NotPlanarGraphException;
@@ -27,12 +27,7 @@ readonly class EdgeService
     }
 
     /**
-     * Грани ищутся вместе с направлением обхода и углами у вершин
-     * (`FaceSides`): иначе набор граней, где каждое ребро лежит в двух,
-     * может склеиться не в сферу, и непланарный граф пройдёт как плоский.
-     *
-     * @param int[]|null $outerEdge обход, внутри которого ищут
-     * @param bool $outerReversed грань снаружи прошла этот обход задом наперёд
+     * @param int[]|null $outerEdge
      * @throws Exception
      */
     public function splitOnTreeEdges(
@@ -40,20 +35,12 @@ readonly class EdgeService
         SliceAggregate $slice,
         ?array $outerEdge = null,
         ?Trace $trace = null,
-        bool $outerReversed = false,
     ): TreeEdge {
         if (count($branch->getVertexes()) < 4) {
             return new TreeEdge(new Edge($branch->getVertexes()));
         }
 
         $hasOuter = $outerEdge !== null;
-        $degrees = array_map('count', array_filter($branch->getConnections(), 'is_array'));
-        $sides = new FaceSides($degrees);
-
-        if ($outerEdge !== null) {
-            $sides->mark($outerReversed ? array_reverse($outerEdge) : $outerEdge);
-        }
-
         $outerEdge = $outerEdge ?? [];
         /** @var int $edgeVertexesKey */
         $edgeVertexesKey = $slice->getKey($branch->getVertexes());
@@ -61,6 +48,12 @@ readonly class EdgeService
         $outerVertexes = array_fill_keys($hasOuter ? $outerEdge : [$branch->getVertex($edgeVertexesKey)], true);
         $resultChildren = [];
         $first = ! $hasOuter;
+        $holes = new Holes();
+
+        if ($hasOuter) {
+            $holes->add($outerEdge);
+        }
+
         // Сначала поля вырезаются по нетронутым рёбрам (значение 1). Когда
         // их не осталось, рёбра, вошедшие в одну грань (значение 2), лежат
         // замкнутыми контурами: один — внешний, остальные — грани, у которых
@@ -77,8 +70,7 @@ readonly class EdgeService
                         continue;
                     }
 
-                    $reversed = false;
-                    $path = $this->findShortEdge($branch, $vertexA, $vertexB, $first || $needOuter, $sides, $reversed);
+                    $path = $this->findShortEdge($branch, $vertexA, $vertexB, $first || $needOuter);
 
                     if ($path === null) {
                         throw new NotPlanarGraphException();
@@ -105,18 +97,26 @@ readonly class EdgeService
                         $innerVertexes = [];
                     }
 
-                    // Углы проверяются на готовом обходе, а не по ходу поиска:
-                    // поиск идёт от B, хвост пути срезается хордой уже потом,
-                    // а то, что легло внутрь обхода, у его вершин уже не в счёт.
-                    $sides->forget($innerVertexes, $branch);
-
-                    if (! $sides->fits($reversed ? array_reverse($path) : $path)) {
+                    // Грань ложится в одну дыру собранной части. Висящие
+                    // куски сверены только с её обходом, а крепятся они ещё
+                    // и к собранному: грань, легшая поперёк, склеила бы
+                    // поверхность не в сферу, а в тор или лист Мёбиуса.
+                    if ($needOuter) {
+                        if (! $holes->close($path)) {
+                            throw new NotPlanarGraphException();
+                        }
+                    } elseif ($first) {
+                        $holes->add($path);
+                    } elseif (! $holes->place(
+                        $path,
+                        $outerVertexes,
+                        static fn (int $a, int $b): bool => $branch->hasValue($a, $b) && $branch->getValue($a, $b) === 2,
+                    )) {
                         throw new NotPlanarGraphException();
                     }
 
                     $first = false;
                     $flipPath = array_flip($path);
-                    $oriented = $reversed ? array_reverse($path) : $path;
 
                     $this->traceField($trace, $path, $needOuter && ! $hasOuter);
 
@@ -128,13 +128,7 @@ readonly class EdgeService
                             /** @var DirectionGraph $graph */
                             $graph = $this->graphService->createSubGraph($branch, array_merge($path, $innerVertexes));
                             $graph->replaceConnection($this->pathToConnections($path));
-                            $resultChildren[] = $this->splitOnTreeEdges(
-                                $graph,
-                                $slice,
-                                $path,
-                                $trace,
-                                $reversed,
-                            );
+                            $resultChildren[] = $this->splitOnTreeEdges($graph, $slice, $path, $trace);
                         }
                     } elseif ($outerEdge === []) {
                         $outerEdge = $path;
@@ -145,8 +139,6 @@ readonly class EdgeService
                     foreach ($path as $vertex) {
                         $outerVertexes[$vertex] = true;
                     }
-
-                    $sides->mark($oriented);
 
                     $branch->replaceConnection($this->pathToOuterConnection($path, $branch));
                     $branch->replaceConnection($this->disconnectVertexes($innerVertexes, $branch));
@@ -172,30 +164,11 @@ readonly class EdgeService
             throw new NotPlanarGraphException();
         }
 
-        $result = new TreeEdge(new Edge($outerEdge), $resultChildren);
-
-        // У каждой вершины и каждого ребра всё сошлось, но склеиться грани
-        // могли и в тор: это видно только по счёту, по формуле Эйлера.
-        if (! $hasOuter && $this->countFaces($result) !== array_sum($degrees) / 2 - count($degrees) + 2) {
-            throw new NotPlanarGraphException();
+        if (! $holes->isEmpty()) {
+            throw new LogicException('Дыры собранной части остались незакрытыми.');
         }
 
-        return $result;
-    }
-
-    /**
-     * Граней столько же, сколько отдаёт `PlanarService::edgeToList`: корень
-     * и листья; обход с детьми сам гранью не считается.
-     */
-    private function countFaces(TreeEdge $tree): int
-    {
-        $count = 0;
-
-        foreach ($tree->children as $child) {
-            $count += $child->children === [] ? 1 : $this->countFaces($child) - 1;
-        }
-
-        return $count + 1;
+        return new TreeEdge(new Edge($outerEdge), $resultChildren);
     }
 
     /**
@@ -217,20 +190,10 @@ readonly class EdgeService
     }
 
     /**
-     * Путь ищется в обоих направлениях обхода, и берётся короче; при
-     * равенстве — прямое. `$reversed` говорит, что грань проходит путь
-     * задом наперёд.
-     *
      * @return int[]|null
      */
-    private function findShortEdge(
-        DirectionGraph $graph,
-        int $vertexA,
-        int $vertexB,
-        bool $first = false,
-        ?FaceSides $sides = null,
-        bool &$reversed = false,
-    ): ?array {
+    private function findShortEdge(DirectionGraph $graph, int $vertexA, int $vertexB, bool $first = false): ?array
+    {
         if ($first) {
             $graph->unsetValue($vertexB, $vertexA, true);
         } else {
@@ -242,17 +205,7 @@ readonly class EdgeService
             }
         }
 
-        $result = $this->findShortPath($graph, $vertexA, $vertexB, $sides);
-        $reversed = false;
-
-        if ($sides !== null) {
-            $back = $this->findShortPath($graph, $vertexA, $vertexB, $sides, true);
-
-            if ($back !== null && ($result === null || count($back) < count($result))) {
-                $result = $back;
-                $reversed = true;
-            }
-        }
+        $result = $this->findShortPath($graph, $vertexA, $vertexB);
 
         /** @var int $value */
         foreach ($graph->getConnection($vertexA) ?? [] as $vertex => $value) {
@@ -263,22 +216,10 @@ readonly class EdgeService
     }
 
     /**
-     * Обход в ширину от B к A. Найденный путь грань проходит от A к B
-     * (`$reversed` — от B к A), поэтому шаг обхода «текущая → следующая»
-     * грань проходит как «следующая → текущая» (или наоборот), и эта
-     * сторона ребра должна быть свободна.
-     *
      * @return int[]|null
      */
-    private function findShortPath(
-        DirectionGraph $graph,
-        int $vertexA,
-        int $vertexB,
-        ?FaceSides $sides = null,
-        bool $reversed = false,
-    ): ?array {
-        $isFree = static fn (int $current, int $next): bool => $sides === null
-            || ($reversed ? $sides->isFree($current, $next) : $sides->isFree($next, $current));
+    private function findShortPath(DirectionGraph $graph, int $vertexA, int $vertexB): ?array
+    {
         $steps = [[$vertexB => null]];
         $values = [];
         $canvas = new Canvas($graph);
@@ -289,7 +230,7 @@ readonly class EdgeService
                 $currentValue = ! empty($values[$currentVertex]);
                 unset($values[$currentVertex]);
 
-                if ($graph->hasValue($currentVertex, $vertexA) && $isFree($currentVertex, $vertexA)) {
+                if ($graph->hasValue($currentVertex, $vertexA)) {
                     $this->canvasService->setPixels($canvas, [$vertexA], 1);
                     $steps[$step + 1][$vertexA] = $currentVertex;
 
@@ -299,7 +240,6 @@ readonly class EdgeService
                 foreach ($graph->getConnection($currentVertex) ?? [] as $nextVertex => $value) {
                     if (
                         $canvas->isPixel($nextVertex, 0)
-                        && $isFree($currentVertex, $nextVertex)
                         && (
                             (! $currentValue && $value !== 3)
                             || ($currentValue && $value === 2)
