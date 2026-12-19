@@ -289,6 +289,56 @@ final class RoutingSketch
     }
 
     /**
+     * Длина всех дорожек на эскизе по точкам пересечений — чтобы сравнивать
+     * эскизы одного слоя между собой.
+     */
+    public function length(): float
+    {
+        $length = 0.0;
+
+        foreach ($this->traces as $ids) {
+            for ($k = 0; $k + 1 < count($ids); $k++) {
+                $a = $this->crossingPoint($ids[$k]);
+                $b = $this->crossingPoint($ids[$k + 1]);
+                $length += abs($a->x - $b->x) + abs($a->y - $b->y);
+            }
+        }
+
+        return $length;
+    }
+
+    /**
+     * Снять дорожку с эскиза: её пересечения и хорды исчезают, две грани,
+     * которые она разделяла, сливаются в одну.
+     */
+    public function removeTrace(string $trace): void
+    {
+        $ids = $this->traces[$trace] ?? [];
+
+        for ($k = 0; $k + 1 < count($ids); $k++) {
+            $pair = $ids[$k].':'.$ids[$k + 1];
+            $cell = $this->chordCell[$pair];
+            $key = $cell[0].':'.$cell[1];
+            $this->chords[$key] = array_values(array_filter(
+                $this->chords[$key],
+                static fn (array $chord): bool => $chord !== [$ids[$k], $ids[$k + 1]],
+            ));
+            unset($this->chordCell[$pair]);
+        }
+
+        foreach ($ids as $id) {
+            $side = $this->crossing[$id][1];
+            $this->crossings[$side] = array_values(array_filter(
+                $this->crossings[$side],
+                static fn (int $crossing): bool => $crossing !== $id,
+            ));
+            unset($this->crossing[$id]);
+        }
+
+        unset($this->traces[$trace]);
+    }
+
+    /**
      * @return array<string, list<int>>
      */
     public function traces(): array

@@ -34,6 +34,9 @@ use SplPriorityQueue;
  */
 final readonly class TopologicalRoutingService
 {
+    /** Сколько раз переразводить все дорожки. */
+    private const int PASSES = 2;
+
     /**
      * @param array<int, list<int>> $rotation укладка слоя: соседи против часовой стрелки
      * @param list<array{int, int}> $order порядок рёбер: сначала остов
@@ -52,11 +55,43 @@ final readonly class TopologicalRoutingService
                 throw new LogicException(sprintf('Эскиз: ребру %d-%d не нашлось пути внутри его грани.', $a, $b));
             }
 
-            $sketch->addTrace($trace, $path);
-            $ids = $sketch->traces()[$trace];
-            $exits[$a][$ids[0]] = $b;
-            $exits[$b][$ids[count($ids) - 1]] = $a;
+            $this->place($sketch, $exits, $trace, $a, $b, $path);
         }
+
+        // Переразводка: дорожка снимается и кладётся заново, когда все
+        // остальные уже на месте. Снятая дорожка сливает две грани в одну;
+        // новая, сходящая с тех же участков краёв, делит её на те же две —
+        // укладка та же, а путь теперь выбран с оглядкой на всех, а не
+        // только на тех, кто лёг раньше. Старый путь среди вариантов есть,
+        // поэтому новый не длиннее.
+        for ($pass = 0; $pass < self::PASSES; $pass++) {
+            foreach ($order as [$a, $b]) {
+                $trace = $a.':'.$b;
+                $ids = $sketch->traces()[$trace];
+                unset($exits[$a][$ids[0]], $exits[$b][$ids[count($ids) - 1]]);
+                $sketch->removeTrace($trace);
+                $path = $this->findPath(
+                    $sketch,
+                    $a,
+                    $b,
+                    $this->getArc($sketch, $rotation, $exits, $a, $b),
+                    $this->getArc($sketch, $rotation, $exits, $b, $a),
+                ) ?? throw new LogicException(sprintf('Эскиз: ребро %d-%d не легло обратно в свою грань.', $a, $b));
+                $this->place($sketch, $exits, $trace, $a, $b, $path);
+            }
+        }
+    }
+
+    /**
+     * @param array<int, array<int, int>> $exits
+     * @param list<array{string, array{int, int}|null}> $path
+     */
+    private function place(RoutingSketch $sketch, array &$exits, string $trace, int $a, int $b, array $path): void
+    {
+        $sketch->addTrace($trace, $path);
+        $ids = $sketch->traces()[$trace];
+        $exits[$a][$ids[0]] = $b;
+        $exits[$b][$ids[count($ids) - 1]] = $a;
     }
 
     /**
