@@ -95,6 +95,27 @@ $points = $factory->create()->connectionsToCoordinates($connections, new SliceAg
 отдаёт итоговые координаты вершин, `connectionsToFrames()` — все кадры
 укладки, если рисовать хочется самому.
 
+### Ортогональный рисунок
+
+Для схем и плат — вершины в узлах целой сетки, рёбра идут по линиям сетки
+под прямыми углами:
+
+```php
+$svg = $factory->orthogonal()->connectionsToSvg($connections, new SliceAggregate(new ZeroSlice()));
+$drawing = $factory->orthogonal()->connectionsToDrawing($connections, new SliceAggregate(new ZeroSlice()));
+```
+
+или `php examples/orthogonal.php Big1 > big1-orthogonal.svg`. `$drawing->vertexes` —
+целые координаты, `$drawing->edges` — ломаные с изломами, `$drawing->bends` —
+число изломов.
+
+Изломов — наименьшее возможное число для найденной укладки: это задача
+о потоке минимальной стоимости (Тамассия), она решается точно. Площадь
+сжимается длиннейшими путями, но наименьшей не гарантируется — в общем
+случае эта задача NP-трудна. Можно назвать и внешнее поле (`OuterFace`).
+У вершины должно быть не больше четырёх рёбер: у точки на сетке четыре
+стороны, иначе бросается `IncompatibleConstraintException`.
+
 Срез (`SliceInterface`) выбирает, какая из возможных укладок строится:
 `ZeroSlice` берёт первый вариант на каждой развилке, `RandomSlice` — случайный,
 `ConstSlice` повторяет ранее найденный путь. Так перебираются разные укладки

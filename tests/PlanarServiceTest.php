@@ -411,23 +411,4 @@ final class PlanarServiceTest extends AbstractTestCase
 
         return $edges;
     }
-
-    /**
-     * Вершины нумеруются с нуля подряд: так их ждёт merge().
-     *
-     * @param array<array{int, int}> $edges
-     *
-     * @return array<int, array<int, true>>
-     */
-    private static function edgesToConnections(array $edges): array
-    {
-        $connections = [];
-
-        foreach ($edges as [$a, $b]) {
-            $connections[$a][$b] = true;
-            $connections[$b][$a] = true;
-        }
-
-        return $connections;
-    }
 }
