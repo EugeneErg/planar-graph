@@ -181,7 +181,10 @@ final class InsideOutTest extends AbstractTestCase
             $speeds[] = $shift / ($next->moment - $frame->moment);
         }
 
-        self::assertNotSame([], $speeds);
+        if ($speeds === []) {
+            self::fail('Нет кадров посередине.');
+        }
+
         $sorted = $speeds;
         sort($sorted);
         $median = $sorted[intdiv(count($sorted), 2)];
