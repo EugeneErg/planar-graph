@@ -180,9 +180,9 @@ final class PlanarServiceFactory
         return new ClearanceService($this->geometry());
     }
 
-    public function coordinate(int $maxIterations = 800, float $accuracy = 0.01): CoordinateService
+    public function coordinate(): CoordinateService
     {
-        return new CoordinateService($this->geometry(), $this->motion(), $this->clearance(), $maxIterations, $accuracy);
+        return new CoordinateService($this->geometry(), $this->clearance());
     }
 
     /**

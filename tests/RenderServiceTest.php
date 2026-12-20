@@ -122,7 +122,7 @@ final class RenderServiceTest extends AbstractTestCase
 
         return (new RenderService())->render($geometry->layout(
             $instruction,
-            $frames[min(2, count($frames) - 1)],
+            $frames[min(1, count($frames) - 1)],
             $frames[count($frames) - 1],
         ));
     }
