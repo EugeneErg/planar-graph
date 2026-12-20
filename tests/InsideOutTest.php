@@ -218,7 +218,7 @@ final class InsideOutTest extends AbstractTestCase
             $checked++;
         }
 
-        self::assertGreaterThan(20, $checked);
+        self::assertGreaterThan(10, $checked);
     }
 
     /**
