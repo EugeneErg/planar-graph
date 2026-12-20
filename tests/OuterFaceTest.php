@@ -117,6 +117,42 @@ final class OuterFaceTest extends AbstractTestCase
     /**
      * Поле в одном несвязном куске не трогает соседний кусок.
      */
+    /**
+     * С внешним полем, которое огибает висящее кольцо, весь остальной граф
+     * держится за три соседние вершины окружности. Пока они стояли поровну
+     * с остальными, ему доставался угол круга: просвет — 0,014 поперечника.
+     * Подбор весов Татта раздвигает окружность под нагрузку.
+     */
+    public function testRestOfGraphIsNotCrammedIntoACorner(): void
+    {
+        $connections = self::loadGraph('Nested');
+        $layout = $this->getPlanarService()
+            ->connectionsToCoordinates($connections, new SliceAggregate(new ZeroSlice()), outerFace: new OuterFace([3, 12, 13, 14, 2, 7]));
+        [$minX, $minY, $maxX, $maxY] = [INF, INF, -INF, -INF];
+
+        foreach ($layout as $point) {
+            [$minX, $minY, $maxX, $maxY] = [min($minX, $point->x), min($minY, $point->y), max($maxX, $point->x), max($maxY, $point->y)];
+        }
+
+        $edges = [];
+
+        foreach ($connections as $vertex => $around) {
+            foreach (array_keys($around) as $other) {
+                if ($vertex < $other) {
+                    $edges[] = [$vertex, $other];
+                }
+            }
+        }
+
+        $clearance = INF;
+
+        foreach (self::factory()->clearance()->getScore($layout, $edges) as $value) {
+            $clearance = min($clearance, $value);
+        }
+
+        self::assertGreaterThan(0.04, $clearance / max($maxX - $minX, $maxY - $minY));
+    }
+
     public function testFaceInOneComponentLeavesOtherAlone(): void
     {
         $connections = self::connect([[0, 1], [1, 2], [0, 2], ...self::shift(self::GRID, 3)]);

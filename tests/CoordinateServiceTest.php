@@ -72,15 +72,35 @@ final class CoordinateServiceTest extends AbstractTestCase
         }
     }
 
+    /**
+     * Вершины внешнего поля скользят по своей окружности, но не сходят с неё
+     * и не меняются местами: граница остаётся выпуклой, а с ней и Татт —
+     * плоским.
+     */
     #[DataProvider('getGraphNames')]
-    public function testRelaxKeepsOuterVertexesInPlace(string $name): void
+    public function testRelaxKeepsOuterVertexesOnTheirCircleInOrder(string $name): void
     {
         [$outerEdge, , $frames] = $this->relax($name);
+        $outer = array_values(array_unique($outerEdge->vertexes));
         $first = $frames[0];
-        $last = $frames[count($frames) - 1];
+        $center = new Point2D(
+            array_sum(array_map(static fn (int $vertex): float => $first[$vertex]->x, $outer)) / count($outer),
+            array_sum(array_map(static fn (int $vertex): float => $first[$vertex]->y, $outer)) / count($outer),
+        );
+        $radius = hypot($first[$outer[0]]->x - $center->x, $first[$outer[0]]->y - $center->y);
 
-        foreach ($outerEdge->vertexes as $vertex) {
-            self::assertEquals($first[$vertex], $last[$vertex], sprintf('Вершина %d внешней грани сдвинулась.', $vertex));
+        foreach ($frames as $number => $frame) {
+            $turn = .0;
+
+            foreach ($outer as $index => $vertex) {
+                $point = $frame[$vertex];
+                $next = $frame[$outer[($index + 1) % count($outer)]];
+                self::assertEqualsWithDelta($radius, hypot($point->x - $center->x, $point->y - $center->y), 1e-6, sprintf('Кадр %d укладки %s: вершина %d сошла с окружности.', $number, $name, $vertex));
+                $gap = atan2($next->y - $center->y, $next->x - $center->x) - atan2($point->y - $center->y, $point->x - $center->x);
+                $turn += fmod(fmod($gap, 2 * M_PI) + 3 * M_PI, 2 * M_PI) - M_PI;
+            }
+
+            self::assertEqualsWithDelta(2 * M_PI, abs($turn), 1e-6, sprintf('Кадр %d укладки %s: вершины внешнего поля поменялись местами.', $number, $name));
         }
     }
 

@@ -11,6 +11,7 @@ use EugeneErg\Graphs\Services\ClearanceService;
 use EugeneErg\Graphs\Services\CoordinateService;
 use EugeneErg\Graphs\Services\EdgeService;
 use EugeneErg\Graphs\Services\EvenRelaxation;
+use EugeneErg\Graphs\Services\TutteWeightsRelaxation;
 use EugeneErg\Graphs\Services\GeometryService;
 use EugeneErg\Graphs\Services\LayeredLayoutService;
 use EugeneErg\Graphs\Services\LayeredSvgService;
@@ -186,10 +187,25 @@ final class PlanarServiceFactory
     }
 
     /**
-     * Расслабление по умолчанию — выравнивание просветов. Другое подставляется
-     * в `PlanarService` через `RelaxationInterface`.
+     * Расслабление по умолчанию — подбор весов Татта и доводка выравниванием
+     * просветов. Без доводки (`$polish = false`) — в два-три раза быстрее,
+     * но изредка чуть хуже. Другое подставляется в `PlanarService` через
+     * `RelaxationInterface`.
      */
-    public function relaxation(float $accuracy = 0.01): RelaxationInterface
+    public function relaxation(float $accuracy = 0.01, bool $polish = true): RelaxationInterface
+    {
+        return new TutteWeightsRelaxation(
+            $this->geometry(),
+            $this->motion(),
+            $polish ? $this->evenRelaxation($accuracy) : null,
+        );
+    }
+
+    /**
+     * Прежнее расслабление: только шаги по вершинам, вершины внешнего поля
+     * стоят на месте.
+     */
+    public function evenRelaxation(float $accuracy = 0.01): RelaxationInterface
     {
         return new EvenRelaxation($this->geometry(), $this->motion(), $this->clearance(), $accuracy);
     }
