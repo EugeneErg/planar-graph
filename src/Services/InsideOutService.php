@@ -88,6 +88,18 @@ final readonly class InsideOutService
     /** Сколько до и после прохода полюса ребро бледное, в долях всего угла. */
     private const float FADE_WINDOW = 0.04;
 
+    /** Сколько направлений оси поворота перебирается. */
+    private const int AXES = 24;
+
+    /** Ближе какого угла на сфере рисунок не подходит к полюсу, пока идёт переход. */
+    private const float POLE_MARGIN = 0.3;
+
+    /** Ближе этого угла к полюсу переход не подходит никогда. */
+    /** Какую долю пути переход сжимается до размера итоговой укладки. */
+    private const float SHRINK_SHARE = 0.3;
+
+    private const float POLE_FLOOR = 0.15;
+
     /** Кривая ребра считается кусками не длиннее этого, в радиусах круга проекции. */
     private const float PIECE = 0.02;
 
@@ -99,8 +111,8 @@ final readonly class InsideOutService
     /** Сколько длины стоит поворот на радиан, в радиусах круга проекции. */
     private const float BEND = 0.12;
 
-    /** Доли времени: обратная доводка, поворот, переход, доводка. */
-    private const array PHASES = [0.06, 0.55, 0.3, 0.09];
+    /** Доли времени: обратная доводка и поворот вместе с переходом. */
+    private const array PHASES = [0.06, 0.94];
 
     public function __construct(
         private PlanarService $planar,
@@ -109,7 +121,7 @@ final readonly class InsideOutService
         private int $edgeSamples = 24,
         private ?TutteWeightsRelaxation $relaxation = null,
         private ?PlanarMorphService $morph = null,
-        private int $morphFrames = 16,
+        private int $morphFrames = 8,
         private ?MotionService $motion = null,
     ) {
     }
@@ -271,7 +283,9 @@ final readonly class InsideOutService
         $toPlane = static fn (Point2D $point): Point2D => new Point2D(($point->x - $centre->x) * $factor, ($point->y - $centre->y) * $factor);
         $plane = array_map($toPlane, $tutte);
         $starts = array_map($toPlane, $starts);
-        $turnPoint = static fn (Point2D $point): Point2D => self::down(self::rotate(self::up($point), [1.0, 0.0, 0.0], M_PI));
+        $edges = $this->getEdges($connections);
+        $axis = $this->getAxis($plane, $edges);
+        $turnPoint = static fn (Point2D $point): Point2D => self::down(self::rotate(self::up($point), $axis, M_PI));
         $outer = array_values($second['outer']->vertexes);
         $toEnd = $this->getEndTransform(
             $after['frames'][count($after['frames']) - 1],
@@ -286,8 +300,13 @@ final readonly class InsideOutService
             return null;
         }
 
+        // На сфере переход идёт к уменьшенной итоговой укладке: во весь
+        // круг она легла бы вокруг полюса, и полюс резал бы её до самого
+        // конца поворота. Во весь круг её разворачивает приближение.
+        $fullEnd = $toEnd;
+        $toEnd = static fn (Point2D $point): Point2D => self::lerp(new Point2D(), $fullEnd($point), self::SPREAD / self::TARGET_LIMIT);
+
         $end = array_map($toEnd, $after['frames'][count($after['frames']) - 1]);
-        $edges = $this->getEdges($connections);
         $morphed = $this->morph->morph(
             $turnPoint,
             $plane,
@@ -305,36 +324,464 @@ final readonly class InsideOutService
             return null;
         }
 
-        $turn = [[1.0, 0.0, 0.0], M_PI];
-        $crossings = $this->getCrossings($plane, $edges, $turn);
+        $crossings = $this->getCrossings($plane, $edges, [$axis, M_PI]);
         $samples = $this->getSamples($crossings, $edges);
-        $moments = $this->getTurnMoments($crossings, M_PI);
-        $turned = [];
-
-        foreach ($moments as $moment) {
-            $turned[] = $this->getTurnFrame($plane, $plane, $edges, $samples, $turn, $moment, 1.0);
-        }
-
-        $turned = $this->fade($turned, $moments, $crossings);
         $unwind = [];
-        $polish = [];
-        $morphing = [];
 
         foreach ($this->thin(array_reverse($before['polish']), array_values($edges)) as $layout) {
             $unwind[] = $this->getStraightFrame(array_map($toPlane, $layout), $edges, $samples);
         }
 
-        foreach ($morphed as $frame) {
-            $morphing[] = $this->getChainFrame($frame, $edges, $samples);
-        }
+        // Путь после поворота — переход и доводка — одной цепочкой состояний
+        // в координатах конца поворота.
+        $states = $morphed;
+        $keys = array_keys($morphed[0]['chains']);
 
         foreach ($this->thin($after['polish'], array_values($edges), $after['frames'][count($after['frames']) - 1]) as $layout) {
-            $polish[] = $this->getStraightFrame(array_map($toEnd, $layout), $edges, $samples);
+            $points = array_map($toEnd, $layout);
+            $chains = [];
+
+            foreach ($keys as $key) {
+                [, $a, $b] = explode(':', $key);
+                $chains[$key] = ['params' => [0.0, 1.0], 'points' => [$points[(int) $a], $points[(int) $b]]];
+            }
+
+            $states[] = ['vertexes' => $points, 'chains' => $chains];
         }
 
-        $phases = [$unwind, $turned, $morphing, $polish];
+        $states = $this->shrink($states);
+        $sphere = $this->getSphereFrames($plane, $edges, $samples, $crossings, $states, $outer, $axis);
 
-        return array_map(fn (InsideOutFrame $frame): InsideOutFrame => $this->scale($frame, $radius / 2), $this->schedule($phases));
+        return array_map(
+            fn (InsideOutFrame $frame): InsideOutFrame => $this->scale($frame, $radius / 2),
+            $this->schedule([$unwind, $sphere]),
+        );
+    }
+
+    /**
+     * Поворот сферы, и на нём же — выпрямление и доводка: пока сфера
+     * доворачивается, рисунок на ней уже идёт к итоговой укладке, а не
+     * отдельным шагом после. Кадр — состояние перехода, перенесённое
+     * назад на долю поворота: перенос — поворот сферы, то есть гомеоморфизм,
+     * и плоский рисунок остаётся плоским.
+     *
+     * Начинается переход после последнего прохода полюса через ребро и
+     * идёт, пока полюс не внутри рисунка: полюс в координатах конца
+     * поворота едет к краю круга, и рисунок не должен его накрыть. Что не
+     * успело до конца поворота, доигрывается после.
+     *
+     * @param array<int, Point2D> $plane
+     * @param array<string, array{int, int}> $edges
+     * @param array<string, list<list<float>>> $samples
+     * @param array<string, list<array{float, float}>> $crossings
+     * @param list<array{vertexes: array<int, Point2D>, chains: array<string, array{params: list<float>, points: list<Point2D>}>}> $states
+     * @param list<int> $outer
+     * @param array{float, float, float} $axis
+     *
+     * @return list<InsideOutFrame>
+     */
+    private function getSphereFrames(array $plane, array $edges, array $samples, array $crossings, array $states, array $outer, array $axis): array
+    {
+        $turn = [$axis, M_PI];
+        // Переход начинается после последнего прохода полюса через ребро:
+        // до него рёбра режутся полюсом, и рисовать их надо по-поворотному.
+        $settle = 0.6;
+
+        foreach ($crossings as $passes) {
+            foreach ($passes as [, $pass]) {
+                $settle = max($settle, min(0.95, $pass + self::FADE_WINDOW));
+            }
+        }
+
+        $last = count($states) - 1;
+        $path = self::getPath($states);
+        $start = $this->getMorphStart($settle, $states, $outer, $path, $axis);
+        $moments = $this->getTurnMoments($crossings, M_PI);
+        $extra = 2 * $this->morphFrames + count($states);
+
+        for ($k = 1; $k < $extra; $k++) {
+            $moments[] = $start + (1 - $start) * $k / $extra;
+        }
+
+        sort($moments);
+        $frames = [];
+        $used = [];
+
+        foreach ($moments as $moment) {
+            if ($used !== [] && $moment - $used[count($used) - 1] < 1e-9) {
+                continue;
+            }
+
+            $frames[] = $moment <= $start
+                ? $this->getTurnFrame($plane, $plane, $edges, $samples, $turn, $moment, 1.0)
+                : $this->getSphereFrame($states, $path, self::ease(($moment - $start) / (1 - $start)), $moment, $edges, $samples, $axis);
+            $used[] = $moment;
+        }
+
+        $frames = $this->fade($frames, $used, $crossings);
+
+        if ($start < 1.0) {
+            return $frames;
+        }
+
+        // Полюс так и не отошёл: переход доигрывается после поворота.
+        for ($k = 1; $k <= $last; $k++) {
+            $frame = $this->getSphereFrame($states, $path, $path[$k], 1.0, $edges, $samples, $axis);
+            $frames[] = new InsideOutFrame(1 + $k / $last, $frame->vertexes, $frame->edges);
+        }
+
+        return array_map(
+            static fn (InsideOutFrame $frame): InsideOutFrame => new InsideOutFrame($frame->moment / 2, $frame->vertexes, $frame->edges, $frame->faded),
+            $frames,
+        );
+    }
+
+    /**
+     * Ось поворота. Полюс идёт к звезде поля по прямой из бесконечности,
+     * и чем раньше он войдёт в поле, тем раньше на сфере можно начать
+     * переход: пока полюс режет рёбра, рисунок держится за исходный.
+     * Направление выбирается то, при котором последний проход полюса через
+     * ребро наступает раньше всего.
+     *
+     * @param array<int, Point2D> $plane
+     * @param array<string, array{int, int}> $edges
+     *
+     * @return array{float, float, float}
+     */
+    private function getAxis(array $plane, array $edges): array
+    {
+        $best = [1.0, 0.0, 0.0];
+        $earliest = INF;
+
+        for ($k = 0; $k < self::AXES; $k++) {
+            $angle = 2 * M_PI * $k / self::AXES;
+            $axis = [cos($angle), sin($angle), 0.0];
+            $last = 0.0;
+
+            foreach ($this->getCrossings($plane, $edges, [$axis, M_PI]) as $passes) {
+                foreach ($passes as [, $pass]) {
+                    $last = max($last, $pass);
+                }
+            }
+
+            if ($last < $earliest - 1e-9) {
+                $earliest = $last;
+                $best = $axis;
+            }
+        }
+
+        return $best;
+    }
+
+    /**
+     * Доля пройденного пути у каждого состояния: путь меряется сдвигом
+     * вершин, а не числом состояний. Иначе доводка — много состояний
+     * и почти никакого движения — забрала бы себе большую часть времени,
+     * а выпрямление проскочило бы за миг.
+     *
+     * @param list<array{vertexes: array<int, Point2D>, chains: array<string, array{params: list<float>, points: list<Point2D>}>}> $states
+     *
+     * @return list<float>
+     */
+    private static function getPath(array $states): array
+    {
+        $lengths = [0.0];
+
+        for ($k = 1, $count = count($states); $k < $count; $k++) {
+            $step = 0.0;
+
+            foreach ($states[$k]['vertexes'] as $vertex => $point) {
+                $previous = $states[$k - 1]['vertexes'][$vertex];
+                $step = max($step, hypot($point->x - $previous->x, $point->y - $previous->y));
+            }
+
+            // У каждого состояния хоть немного времени: иначе два соседних
+            // слились бы в один момент.
+            $lengths[] = $lengths[$k - 1] + $step + 1e-3;
+        }
+
+        $total = $lengths[count($lengths) - 1];
+
+        return array_map(static fn (float $length): float => $total > 0 ? $length / $total : 0.0, $lengths);
+    }
+
+    /**
+     * Номер состояния (дробный) по доле пройденного пути.
+     *
+     * @param list<float> $path
+     */
+    private static function getShare(array $path, float $progress): float
+    {
+        $count = count($path);
+
+        for ($k = 1; $k < $count; $k++) {
+            if ($path[$k] >= $progress) {
+                $span = $path[$k] - $path[$k - 1];
+
+                return $k - 1 + ($span > 0 ? ($progress - $path[$k - 1]) / $span : 1.0);
+            }
+        }
+
+        return (float) ($count - 1);
+    }
+
+    /**
+     * С какой доли поворота начинается переход. Ход перехода — одна плавная
+     * кривая до конца поворота, и начинается она так рано, как позволяет
+     * полюс: ни одно состояние не показывается раньше, чем полюс отойдёт
+     * от его нового внешнего поля.
+     *
+     * @param list<array{vertexes: array<int, Point2D>, chains: array<string, array{params: list<float>, points: list<Point2D>}>}> $states
+     * @param list<int> $outer
+     * @param list<float> $path
+     * @param array{float, float, float} $axis
+     */
+    private function getMorphStart(float $settle, array $states, array $outer, array $path, array $axis): float
+    {
+        $grid = 120;
+        // Самый ранний момент, с которого состояние уже можно показывать.
+        $ready = [];
+
+        foreach ($states as $index => $state) {
+            // Начало перехода — сам поворот, его показывают и так.
+            if ($index === 0) {
+                $ready[$index] = $settle;
+
+                continue;
+            }
+
+            $ready[$index] = 1.0;
+
+            for ($k = $grid; $k >= 0; $k--) {
+                $moment = $settle + (1 - $settle) * $k / $grid;
+                $pole = self::down(self::rotate([0.0, 0.0, 1.0], $axis, (1 - $moment) * M_PI));
+
+                // Возле полюса проекция растягивает рисунок, и ребро у самого
+                // полюса обегает полкруга. Состояние показывается, когда
+                // полюс от него не ближе, чем от исходного рисунка, — его
+                // поворот показывает и так, — или хотя бы на POLE_MARGIN.
+                $clearance = $this->getPoleClearance($pole, $states, (float) $index, $outer);
+
+                if ($clearance < max(self::POLE_FLOOR, min(self::POLE_MARGIN, $this->getPoleClearance($pole, $states, 0.0, $outer)))) {
+                    break;
+                }
+
+                $ready[$index] = $moment;
+            }
+        }
+
+        for ($k = 0; $k < $grid; $k++) {
+            $start = $settle + (1 - $settle) * $k / $grid;
+            $fits = true;
+
+            foreach ($ready as $index => $moment) {
+                // Состояние index показывается, когда ход дошёл до index - 1.
+                $reached = $index === 0 ? $start : $start + (1 - $start) * self::easeInverse($path[$index - 1]);
+
+                if ($reached < $moment) {
+                    $fits = false;
+
+                    break;
+                }
+            }
+
+            if ($fits) {
+                return $start;
+            }
+        }
+
+        return 1.0;
+    }
+
+    /**
+     * Путь перехода сжимается от размера начала к размеру конца ровно,
+     * без раздувания посередине: выпрямление раздвигает рисунок к краю
+     * круга, а там его режет полюс.
+     * Состояние сжимается к середине — это гомеоморфизм, плоское остаётся
+     * плоским.
+     *
+     * @param list<array{vertexes: array<int, Point2D>, chains: array<string, array{params: list<float>, points: list<Point2D>}>}> $states
+     *
+     * @return list<array{vertexes: array<int, Point2D>, chains: array<string, array{params: list<float>, points: list<Point2D>}>}>
+     */
+    private function shrink(array $states): array
+    {
+        $radii = [];
+
+        foreach ($states as $index => $state) {
+            $radius = 0.0;
+
+            foreach ($state['chains'] as $chain) {
+                foreach ($chain['points'] as $point) {
+                    $radius = max($radius, hypot($point->x, $point->y));
+                }
+            }
+
+            $radii[$index] = $radius;
+        }
+
+        $last = count($radii) - 1;
+        $result = [];
+
+        foreach ($states as $index => $state) {
+            $limit = $radii[$last] + ($radii[0] - $radii[$last]) * (1 - min(1.0, $index / max(1, $last) / self::SHRINK_SHARE)) ** 2;
+            $factor = min(1.0, $limit / max($radii[$index], 1e-9));
+            $scale = static fn (Point2D $point): Point2D => new Point2D($point->x * $factor, $point->y * $factor);
+            $result[] = [
+                'vertexes' => array_map($scale, $state['vertexes']),
+                'chains' => array_map(
+                    static fn (array $chain): array => ['params' => $chain['params'], 'points' => array_map($scale, $chain['points'])],
+                    $state['chains'],
+                ),
+            ];
+        }
+
+        return $result;
+    }
+
+    /**
+     * Как далеко полюс от нового внешнего поля — угол на сфере; если полюс
+     * внутри поля, то есть его накрыл рисунок, — минус единица.
+     *
+     * @param list<array{vertexes: array<int, Point2D>, chains: array<string, array{params: list<float>, points: list<Point2D>}>}> $states
+     * @param list<int> $outer
+     */
+    private function getPoleClearance(Point2D $pole, array $states, float $share, array $outer): float
+    {
+        $polygon = [];
+        $count = count($outer);
+
+        foreach ($outer as $index => $vertex) {
+            $next = $outer[($index + 1) % $count];
+
+            for ($k = 0; $k < 16; $k++) {
+                $polygon[] = $this->getStatePoint($states, $share, $vertex, $next, $k / 16);
+            }
+        }
+
+        if ($this->geometry->isPointInPolygon($pole, $polygon)) {
+            return -1.0;
+        }
+
+        $top = self::up($pole);
+        $nearest = -1.0;
+
+        foreach ($polygon as $point) {
+            $on = self::up($point);
+            $nearest = max($nearest, max(-1.0, min(1.0, $top[0] * $on[0] + $top[1] * $on[1] + $top[2] * $on[2])));
+        }
+
+        return acos($nearest);
+    }
+
+    /**
+     * Точка ребра a→b в промежуточном состоянии.
+     *
+     * @param list<array{vertexes: array<int, Point2D>, chains: array<string, array{params: list<float>, points: list<Point2D>}>}> $states
+     */
+    private function getStatePoint(array $states, float $share, int $a, int $b, float $along): Point2D
+    {
+        $low = min((int) floor($share), count($states) - 1);
+        $high = min($low + 1, count($states) - 1);
+        $mix = $share - $low;
+        $key = 'e:'.min($a, $b).':'.max($a, $b);
+        $at = $a < $b ? $along : 1 - $along;
+
+        return self::lerp(
+            self::getChainPoint($states[$low]['chains'][$key], $at),
+            self::getChainPoint($states[$high]['chains'][$key], $at),
+            $mix,
+        );
+    }
+
+    /**
+     * @param array{params: list<float>, points: list<Point2D>} $chain
+     */
+    private static function getChainPoint(array $chain, float $share): Point2D
+    {
+        ['params' => $params, 'points' => $points] = $chain;
+        $low = 0;
+        $high = count($params) - 1;
+
+        while ($high - $low > 1) {
+            $middle = intdiv($low + $high, 2);
+
+            if ($params[$middle] <= $share) {
+                $low = $middle;
+            } else {
+                $high = $middle;
+            }
+        }
+
+        $span = $params[$high] - $params[$low];
+
+        return self::lerp($points[$low], $points[$high], $span > 0 ? ($share - $params[$low]) / $span : 0.0);
+    }
+
+    /**
+     * Состояние перехода, перенесённое на сферу в момент поворота.
+     *
+     * @param list<array{vertexes: array<int, Point2D>, chains: array<string, array{params: list<float>, points: list<Point2D>}>}> $states
+     * @param array<string, array{int, int}> $edges
+     * @param list<float> $path доля пути у каждого состояния
+     * @param float $progress пройденная доля пути
+     * @param array<string, list<list<float>>> $samples
+     * @param array{float, float, float} $axis
+     */
+    private function getSphereFrame(array $states, array $path, float $progress, float $moment, array $edges, array $samples, array $axis): InsideOutFrame
+    {
+        $share = self::getShare($path, $progress);
+        $back = static fn (Point2D $point): Point2D => self::down(self::rotate(self::up($point), $axis, ($moment - 1) * M_PI));
+        $low = min((int) floor($share), count($states) - 1);
+        $high = min($low + 1, count($states) - 1);
+        $mix = $share - $low;
+        $vertexes = [];
+
+        foreach ($states[$low]['vertexes'] as $vertex => $point) {
+            $vertexes[$vertex] = $back(self::lerp($point, $states[$high]['vertexes'][$vertex], $mix));
+        }
+
+        $paths = [];
+
+        foreach ($edges as $key => [$a, $b]) {
+            $at = fn (float $along): Point2D => $back($this->getStatePoint($states, $share, $a, $b, $along));
+            $parts = [];
+
+            foreach ($samples[$key] as $part) {
+                $parts[] = $this->getCurve($part, $at);
+            }
+
+            $lastPart = count($parts) - 1;
+            $parts[0] = [$vertexes[$a], ...array_slice($parts[0], 1)];
+            $parts[$lastPart] = [...array_slice($parts[$lastPart], 0, -1), $vertexes[$b]];
+            $paths[$key] = $parts;
+        }
+
+        // Приближение: рисунок занимает круг, насколько позволяет его край,
+        // и к концу дорастает до итоговой укладки во весь круг.
+        $farthest = 0.0;
+
+        foreach ($paths as $parts) {
+            foreach ($parts as $part) {
+                foreach ($part as $point) {
+                    $farthest = max($farthest, hypot($point->x, $point->y));
+                }
+            }
+        }
+
+        $grown = 1 + (self::TARGET_LIMIT / self::SPREAD - 1) * $progress;
+        $zoom = max(1.0, min($grown, self::TARGET_LIMIT / max($farthest, 1e-9)));
+        $scale = static fn (Point2D $point): Point2D => new Point2D($point->x * $zoom, $point->y * $zoom);
+        $vertexes = array_map($scale, $vertexes);
+        $paths = array_map(
+            static fn (array $parts): array => array_map(static fn (array $part): array => array_map($scale, $part), $parts),
+            $paths,
+        );
+
+        // Время идёт с разгоном и торможением, как у поворота.
+        $time = acos(max(-1.0, min(1.0, 1 - 2 * $moment))) / M_PI;
+
+        return new InsideOutFrame($time, $vertexes, $paths);
     }
 
     /**
@@ -537,56 +984,6 @@ final readonly class InsideOutService
         }
 
         return new InsideOutFrame(0.0, $points, $paths);
-    }
-
-    /**
-     * Кадр перехода: рёбра — ломаные, точки ставятся по длине, как
-     * на повороте.
-     *
-     * @param array{vertexes: array<int, Point2D>, chains: array<string, array{params: list<float>, points: list<Point2D>}>} $frame
-     * @param array<string, array{int, int}> $edges
-     * @param array<string, list<list<float>>> $samples
-     */
-    private function getChainFrame(array $frame, array $edges, array $samples): InsideOutFrame
-    {
-        $paths = [];
-
-        foreach ($edges as $key => [$a, $b]) {
-            ['params' => $params, 'points' => $points] = $frame['chains']['e:'.$a.':'.$b];
-            $last = count($params) - 1;
-            $at = static function (float $share) use ($params, $points, $last): Point2D {
-                $low = 0;
-                $high = $last;
-
-                while ($high - $low > 1) {
-                    $middle = intdiv($low + $high, 2);
-
-                    if ($params[$middle] <= $share) {
-                        $low = $middle;
-                    } else {
-                        $high = $middle;
-                    }
-                }
-
-                $span = $params[$high] - $params[$low];
-
-                return self::lerp($points[$low], $points[$high], $span > 0 ? ($share - $params[$low]) / $span : 0.0);
-            };
-
-            $parts = [];
-
-            foreach ($samples[$key] as $part) {
-                $parts[] = $this->getCurve($part, $at);
-            }
-
-            // Концы — ровно в вершинах.
-            $lastPart = count($parts) - 1;
-            $parts[0] = [$frame['vertexes'][$a], ...array_slice($parts[0], 1)];
-            $parts[$lastPart] = [...array_slice($parts[$lastPart], 0, -1), $frame['vertexes'][$b]];
-            $paths[$key] = $parts;
-        }
-
-        return new InsideOutFrame(0.0, $frame['vertexes'], $paths);
     }
 
     /**
@@ -1446,5 +1843,10 @@ final readonly class InsideOutService
     private static function ease(float $share): float
     {
         return 0.5 - 0.5 * cos(M_PI * $share);
+    }
+
+    private static function easeInverse(float $value): float
+    {
+        return acos(max(-1.0, min(1.0, 1 - 2 * $value))) / M_PI;
     }
 }

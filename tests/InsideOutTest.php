@@ -155,6 +155,40 @@ final class InsideOutTest extends AbstractTestCase
     }
 
     /**
+     * Выпрямление идёт на сфере, пока она доворачивается, а не отдельным
+     * шагом после: рисунок не замирает ни на конце поворота, ни между
+     * выпрямлением и доводкой. Раньше поворот тормозил до нуля, и потом
+     * с места трогались ещё два шага.
+     */
+    public function testStraighteningHappensWhileTurning(): void
+    {
+        $frames = $this->frames();
+        $speeds = [];
+
+        foreach ($frames as $index => $frame) {
+            $next = $frames[$index + 1] ?? null;
+
+            if ($next === null || $frame->moment < 0.1 || $next->moment > 0.98) {
+                continue;
+            }
+
+            $shift = 0.0;
+
+            foreach ($frame->vertexes as $vertex => $point) {
+                $shift = max($shift, hypot($next->vertexes[$vertex]->x - $point->x, $next->vertexes[$vertex]->y - $point->y));
+            }
+
+            $speeds[] = $shift / ($next->moment - $frame->moment);
+        }
+
+        $sorted = $speeds;
+        sort($sorted);
+        $median = $sorted[intdiv(count($sorted), 2)];
+
+        self::assertGreaterThan(0.1 * $median, min($speeds));
+    }
+
+    /**
      * На Nested поле 3-16-15-12 огибает висящее кольцо, и смесь давала
      * больше двухсот пересечений. Теперь после поворота все кадры плоские.
      */

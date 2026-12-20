@@ -64,6 +64,9 @@ final readonly class PlanarMorphService
     /** Рамка итоговой укладки — за её окружностью. */
     private const float END_FRAME = 1.05;
 
+    /** Сколько раз промежуток между состояниями можно делить пополам. */
+    private const int REFINE_DEPTH = 6;
+
     /** Вес точки ломаной к узлам не на её ребре, когда ребро выпрямлено. */
     private const float STRAIGHT = 1e-9;
 
@@ -76,10 +79,10 @@ final readonly class PlanarMorphService
      * @param list<int> $outer обход нового внешнего поля, без повторов вершин
      * @param array<int, Point2D> $end итоговая укладка, совмещённая с концом поворота: внешнее поле — на окружности вокруг начала координат
      * @param array<array-key, Point2D> $endStars звёзды граней в итоговой укладке
-     * @param list<array{int, int}> $edges настоящие рёбра — их ломаные и отдаются
+     * @param list<array{int, int}> $edges настоящие рёбра — их ломаные и отдаются, вместе с рёбрами нового внешнего поля
      *
      * @return list<array{vertexes: array<int, Point2D>, chains: array<string, array{params: list<float>, points: list<Point2D>}>}>|null
-     *                                                                                                                                   кадры перехода без первого (он — конец поворота); null, если построить не удалось
+     *                                                                                                                                   кадры перехода, первый — конец поворота, время равномерное; null, если построить не удалось
      */
     public function morph(
         callable $turn,
@@ -613,7 +616,14 @@ final readonly class PlanarMorphService
         $current = $from;
         $realChains = [];
 
-        foreach ($edges as [$a, $b]) {
+        $count = count($outer);
+        $pairs = $edges;
+
+        foreach ($outer as $index => $vertex) {
+            $pairs[] = [$vertex, $outer[($index + 1) % $count]];
+        }
+
+        foreach ($pairs as [$a, $b]) {
             $key = 'e:'.min($a, $b).':'.max($a, $b);
 
             if (! isset($chains[$key])) {
@@ -623,10 +633,18 @@ final readonly class PlanarMorphService
             $realChains[$key] = $chains[$key];
         }
 
-        for ($k = 1; $k <= $steps; $k++) {
-            $share = self::ease($k / $steps);
-            $current = $this->solve($rings, $first, $second, $share, $from, $current, $boundary);
-            $result[] = $this->getFrame($current, $names, $realChains);
+        // Время здесь равномерное: разгон и торможение задаёт тот, кто
+        // проигрывает переход, — иначе между шагами движение замирает.
+        $result[] = $this->getFrame($from, $names, $realChains);
+
+        $stepA = function (float $share, array $guess) use ($rings, $first, $second, $from, $boundary): array {
+            /** @var array<int, Point2D> $guess */
+            return $this->solve($rings, $first, $second, $share, $from, $guess, $boundary);
+        };
+
+        foreach ($this->getPath($stepA, $from, $triangles, $steps) as $layout) {
+            $result[] = $this->getFrame($layout, $names, $realChains);
+            $current = $layout;
         }
 
         // Шаг 2: склеенный граф со звёздами без точек на рёбрах.
@@ -704,34 +722,136 @@ final readonly class PlanarMorphService
         }
 
         $origin = $current;
+        $straightChains = [];
 
-        for ($k = 1; $k <= $steps; $k++) {
-            $share = self::ease($k / $steps);
+        foreach ($realChains as $key => $chain) {
+            $nodes = $chain['nodes'];
+            $straightChains[$key] = ['nodes' => [$nodes[0], $nodes[count($nodes) - 1]], 'params' => [0.0, 1.0]];
+        }
+
+        $stepB = function (float $share, array $guess) use ($origin, $ring, $to, $coarseRings, $begin, $finish, $boundary, $kept): array {
+            /** @var array<int, Point2D> $guess */
             $frame = $origin;
 
             foreach ($ring as $node) {
                 $frame[$node] = self::polar($origin[$node], $to[$node], $share);
             }
 
-            $current = $this->solve($coarseRings, $begin, $finish, $share, $frame, $current, $boundary);
+            $layout = $this->solve($coarseRings, $begin, $finish, $share, $frame, $guess, $boundary);
 
-            if ($k === $steps) {
+            if ($share >= 1.0) {
                 foreach (array_keys($kept) as $node) {
-                    $current[$node] = $to[$node];
+                    $layout[$node] = $to[$node];
                 }
             }
 
-            $straightChains = [];
+            return $layout;
+        };
 
-            foreach ($realChains as $key => $chain) {
-                $nodes = $chain['nodes'];
-                $straightChains[$key] = ['nodes' => [$nodes[0], $nodes[count($nodes) - 1]], 'params' => [0.0, 1.0]];
-            }
-
-            $result[] = $this->getFrame($current, $names, $straightChains);
+        foreach ($this->getPath($stepB, $origin, $coarse, $steps) as $layout) {
+            $result[] = $this->getFrame($layout, $names, $straightChains);
         }
 
         return $result;
+    }
+
+    /**
+     * Состояния перехода от доли 0 до 1. Между соседними состояниями
+     * картинка идёт по прямой, а не по пути весов, и прямая плоская, только
+     * если ни один треугольник по дороге не вывернулся. Где вывернулся,
+     * промежуток делится пополам — новым состоянием по весам, — пока
+     * не станет плоским.
+     *
+     * @param callable(float, array<int, Point2D>): array<int, Point2D> $state
+     * @param array<int, Point2D> $start
+     * @param list<array{int, int, int}> $triangles
+     *
+     * @return list<array<int, Point2D>>
+     */
+    private function getPath(callable $state, array $start, array $triangles, int $steps): array
+    {
+        $result = [];
+        $previous = $start;
+        $share = 0.0;
+
+        for ($k = 1; $k <= $steps; $k++) {
+            $next = $k / $steps;
+            $layout = $state($next, $previous);
+            array_push($result, ...$this->refine($state, $share, $previous, $next, $layout, $triangles, 0));
+            [$previous, $share] = [$layout, $next];
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param callable(float, array<int, Point2D>): array<int, Point2D> $state
+     * @param array<int, Point2D> $from
+     * @param array<int, Point2D> $to
+     * @param list<array{int, int, int}> $triangles
+     *
+     * @return non-empty-list<array<int, Point2D>> состояния после `$from`, последнее — `$to`
+     */
+    private function refine(callable $state, float $low, array $from, float $high, array $to, array $triangles, int $depth): array
+    {
+        if ($depth >= self::REFINE_DEPTH || $this->keepsOrientation($from, $to, $triangles)) {
+            return [$to];
+        }
+
+        $middle = ($low + $high) / 2;
+        $guess = [];
+
+        foreach ($from as $node => $point) {
+            $guess[$node] = self::lerp($point, $to[$node], 0.5);
+        }
+
+        $layout = $state($middle, $guess);
+
+        return [
+            ...$this->refine($state, $low, $from, $middle, $layout, $triangles, $depth + 1),
+            ...$this->refine($state, $middle, $layout, $high, $to, $triangles, $depth + 1),
+        ];
+    }
+
+    /**
+     * Не вывернется ли треугольник, пока вершины идут по прямой. Площадь
+     * движущегося треугольника — квадратный трёхчлен от времени; её знак
+     * проверяется на концах и в вершине параболы.
+     *
+     * @param array<int, Point2D> $from
+     * @param array<int, Point2D> $to
+     * @param list<array{int, int, int}> $triangles
+     */
+    private function keepsOrientation(array $from, array $to, array $triangles): bool
+    {
+        foreach ($triangles as [$a, $b, $c]) {
+            $ux = $from[$b]->x - $from[$a]->x;
+            $uy = $from[$b]->y - $from[$a]->y;
+            $vx = $from[$c]->x - $from[$a]->x;
+            $vy = $from[$c]->y - $from[$a]->y;
+            $dux = $to[$b]->x - $to[$a]->x - $ux;
+            $duy = $to[$b]->y - $to[$a]->y - $uy;
+            $dvx = $to[$c]->x - $to[$a]->x - $vx;
+            $dvy = $to[$c]->y - $to[$a]->y - $vy;
+            $constant = $ux * $vy - $uy * $vx;
+            $linear = $ux * $dvy - $uy * $dvx + $dux * $vy - $duy * $vx;
+            $square = $dux * $dvy - $duy * $dvx;
+            $end = $constant + $linear + $square;
+
+            if ($constant * $end <= 0.0) {
+                return false;
+            }
+
+            if ($square !== 0.0) {
+                $top = -$linear / (2 * $square);
+
+                if ($top > 0.0 && $top < 1.0 && $constant * ($constant + $linear * $top + $square * $top * $top) <= 0.0) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -1197,10 +1317,5 @@ final readonly class PlanarMorphService
     private static function lerp(Point2D $a, Point2D $b, float $share): Point2D
     {
         return new Point2D($a->x + ($b->x - $a->x) * $share, $a->y + ($b->y - $a->y) * $share);
-    }
-
-    private static function ease(float $share): float
-    {
-        return 0.5 - 0.5 * cos(M_PI * $share);
     }
 }
