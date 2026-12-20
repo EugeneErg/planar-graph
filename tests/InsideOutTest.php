@@ -181,6 +181,7 @@ final class InsideOutTest extends AbstractTestCase
             $speeds[] = $shift / ($next->moment - $frame->moment);
         }
 
+        self::assertNotSame([], $speeds);
         $sorted = $speeds;
         sort($sorted);
         $median = $sorted[intdiv(count($sorted), 2)];
