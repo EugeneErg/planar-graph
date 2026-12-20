@@ -320,10 +320,9 @@ readonly class PlanarService
         $coordinates = $this->coordinateService->getCoordinates(new Topology($outerEdge, $arcs), $radius, trace: $trace);
         $barycentric = $this->coordinateService->getBarycentricCoordinates($outerEdge, $faces, $coordinates);
 
-        return array_merge(
-            [$coordinates],
-            $this->relaxation->relaxSteps($outerEdge, $faces, $barycentric),
-        );
+        // Кадры начинаются сразу с Татта: раскладка дугами — только порядок
+        // полей, своих мест у внутренних вершин в ней нет.
+        return $this->relaxation->relaxSteps($outerEdge, $faces, $barycentric);
     }
 
     /**

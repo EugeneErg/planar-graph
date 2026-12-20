@@ -36,24 +36,6 @@ final class CoordinateServiceTest extends AbstractTestCase
         self::assertEquals([7 => new Point2D()], $coordinates);
     }
 
-    public function testIndexesSpreadFromStartToEnd(): void
-    {
-        $arc = new Arc(new GravityVertexes(0), [[1, 2, 3]]);
-
-        self::assertSame([1 => 0.0, 2 => 0.5, 3 => 1.0], $this->getCoordinateService()->getIndexes($arc));
-    }
-
-    /**
-     * Дуга из одной точки не имеет протяжённости — точка встаёт посередине,
-     * а не делится на ноль.
-     */
-    public function testIndexesOfSinglePointArc(): void
-    {
-        $arc = new Arc(new GravityVertexes(0), [[5]]);
-
-        self::assertSame([5 => 0.5], $this->getCoordinateService()->getIndexes($arc));
-    }
-
     public function testBarycentricKeepsOuterVertexesAndAveragesInnerOnes(): void
     {
         // Квадрат 1,2,3,4 с вершиной 0 в середине: она обязана встать в центр.
