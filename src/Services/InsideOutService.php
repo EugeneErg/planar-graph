@@ -99,11 +99,18 @@ final readonly class InsideOutService
     /** Сколько длины стоит поворот на радиан, в радиусах круга проекции. */
     private const float BEND = 0.12;
 
+    /** Доли времени: обратная доводка, поворот, переход, доводка. */
+    private const array PHASES = [0.06, 0.55, 0.3, 0.09];
+
     public function __construct(
         private PlanarService $planar,
         private GeometryService $geometry,
         private int $turnFrames = 56,
         private int $edgeSamples = 24,
+        private ?TutteWeightsRelaxation $relaxation = null,
+        private ?PlanarMorphService $morph = null,
+        private int $morphFrames = 16,
+        private ?MotionService $motion = null,
     ) {
     }
 
@@ -125,11 +132,24 @@ final readonly class InsideOutService
         float $radius = 100.0,
     ): array {
         $this->checkConnected($connections, $outerFace);
+        $recording = new RecordingSlice($slice);
+
+        if ($this->relaxation !== null && $this->morph !== null) {
+            $frames = $this->getMorphedFrames($connections, $recording, $outerFace, $radius);
+
+            if ($frames !== null) {
+                return $frames;
+            }
+        }
+
         // Обе укладки должны быть одной и той же укладкой, различаться
         // только внешним полем. Поэтому развилки второй проходятся так же,
         // как первой: срез мог быть и случайным.
-        $recording = new RecordingSlice($slice);
-        $before = $this->planar->connectionsToCoordinates($connections, new SliceAggregate($recording), $radius);
+        $before = $this->planar->connectionsToCoordinates(
+            $connections,
+            new SliceAggregate($recording->getPath() === [] ? $recording : new ConstSlice($recording->getPath())),
+            $radius,
+        );
         $after = $this->planar->connectionsToCoordinates(
             $connections,
             new SliceAggregate(new ConstSlice($recording->getPath())),
@@ -153,6 +173,473 @@ final readonly class InsideOutService
         $frames = $this->fade($frames, $moments, $crossings);
 
         return array_map(fn (InsideOutFrame $frame): InsideOutFrame => $this->scale($frame, $radius / 2), $frames);
+    }
+
+    /**
+     * Выворачивание без смеси: поворот сферы на пол-оборота вокруг звезды
+     * выбранного поля и переход по весам Татта в итоговую укладку
+     * (`PlanarMorphService`). Каждый кадр плоский по теореме. Начинается
+     * с обычной укладки: доводка сначала отматывается назад к Татту — у Татта
+     * у каждой грани есть звезда, — а в конце проигрывается вперёд.
+     *
+     * null — если так не вышло (поле уже внешнее, у укладки нет звёзд, ...):
+     * тогда работает прежняя смесь.
+     *
+     * @param array<int, array<int, true>> $connections
+     *
+     * @return list<InsideOutFrame>|null
+     *
+     * @throws IncompatibleConstraintException
+     * @throws NotPlanarGraphException
+     * @throws InvalidConnectionException
+     * @throws InvalidVertexValueException
+     * @throws Exception
+     */
+    private function getMorphedFrames(array $connections, RecordingSlice $recording, OuterFace $outerFace, float $radius): ?array
+    {
+        if ($this->relaxation === null || $this->morph === null) {
+            return null;
+        }
+
+        $first = $this->planar->connectionsToModel($connections, new SliceAggregate($recording), $radius);
+        $second = $this->planar->connectionsToModel(
+            $connections,
+            new SliceAggregate(new ConstSlice($recording->getPath())),
+            $radius,
+            $outerFace,
+        );
+
+        if ($first === null || $second === null || $outerFace->matches($first['outer'])) {
+            return null;
+        }
+
+        $before = $this->relaxation->relaxDetailed($first['outer'], $first['faces'], $first['start']);
+        $after = $this->relaxation->relaxDetailed($second['outer'], $second['faces'], $second['start']);
+        $fieldKey = null;
+
+        foreach ($first['faces'] as $key => $face) {
+            if ($outerFace->matches($face)) {
+                $fieldKey = $key;
+            }
+        }
+
+        if ($fieldKey === null || ! isset($before['stars'][$fieldKey])) {
+            return null;
+        }
+
+        // Грани второй укладки — те же грани, что у первой, кроме внешних.
+        $hole = null;
+        $starts = [];
+        $walks = [];
+
+        foreach ($second['faces'] as $key => $face) {
+            $walks[$key] = array_values($face->vertexes);
+
+            if ($face->vertexes === $first['outer']->vertexes) {
+                $hole = $key;
+
+                continue;
+            }
+
+            foreach ($first['faces'] as $otherKey => $other) {
+                if ($other->vertexes === $face->vertexes && isset($before['stars'][$otherKey])) {
+                    $starts[$key] = $before['stars'][$otherKey];
+                }
+            }
+
+            if (! isset($starts[$key])) {
+                return null;
+            }
+        }
+
+        if ($hole === null) {
+            return null;
+        }
+
+        $tutte = $before['frames'][count($before['frames']) - 1];
+        $centre = $this->getPole(
+            array_map(static fn (int $vertex): Point2D => $tutte[$vertex], array_values($first['faces'][$fieldKey]->vertexes)),
+            $before['stars'][$fieldKey],
+        );
+        $farthest = 0.0;
+
+        foreach ($tutte as $point) {
+            $farthest = max($farthest, $this->geometry->distance($point, $centre));
+        }
+
+        $factor = self::SPREAD / $farthest;
+        $toPlane = static fn (Point2D $point): Point2D => new Point2D(($point->x - $centre->x) * $factor, ($point->y - $centre->y) * $factor);
+        $plane = array_map($toPlane, $tutte);
+        $starts = array_map($toPlane, $starts);
+        $turnPoint = static fn (Point2D $point): Point2D => self::down(self::rotate(self::up($point), [1.0, 0.0, 0.0], M_PI));
+        $outer = array_values($second['outer']->vertexes);
+        $toEnd = $this->getEndTransform(
+            $after['frames'][count($after['frames']) - 1],
+            $after['stars'],
+            array_diff_key($walks, [$hole => true]),
+            $outer,
+            array_map($turnPoint, $plane),
+            array_map($turnPoint, $starts),
+        );
+
+        if ($toEnd === null) {
+            return null;
+        }
+
+        $end = array_map($toEnd, $after['frames'][count($after['frames']) - 1]);
+        $edges = $this->getEdges($connections);
+        $morphed = $this->morph->morph(
+            $turnPoint,
+            $plane,
+            $walks,
+            $hole,
+            $starts,
+            $outer,
+            $end,
+            array_map($toEnd, $after['stars']),
+            array_values($edges),
+            $this->morphFrames,
+        );
+
+        if ($morphed === null) {
+            return null;
+        }
+
+        $turn = [[1.0, 0.0, 0.0], M_PI];
+        $crossings = $this->getCrossings($plane, $edges, $turn);
+        $samples = $this->getSamples($crossings, $edges);
+        $moments = $this->getTurnMoments($crossings, M_PI);
+        $turned = [];
+
+        foreach ($moments as $moment) {
+            $turned[] = $this->getTurnFrame($plane, $plane, $edges, $samples, $turn, $moment, 1.0);
+        }
+
+        $turned = $this->fade($turned, $moments, $crossings);
+        $unwind = [];
+        $polish = [];
+        $morphing = [];
+
+        foreach ($this->thin(array_reverse($before['polish']), array_values($edges)) as $layout) {
+            $unwind[] = $this->getStraightFrame(array_map($toPlane, $layout), $edges, $samples);
+        }
+
+        foreach ($morphed as $frame) {
+            $morphing[] = $this->getChainFrame($frame, $edges, $samples);
+        }
+
+        foreach ($this->thin($after['polish'], array_values($edges), $after['frames'][count($after['frames']) - 1]) as $layout) {
+            $polish[] = $this->getStraightFrame(array_map($toEnd, $layout), $edges, $samples);
+        }
+
+        $phases = [$unwind, $turned, $morphing, $polish];
+
+        return array_map(fn (InsideOutFrame $frame): InsideOutFrame => $this->scale($frame, $radius / 2), $this->schedule($phases));
+    }
+
+    /**
+     * Доводка — сотни мелких шагов, а смотреть нужно только на её путь:
+     * кадр выбрасывается, если переход через него и так остаётся плоским.
+     * Последний кадр остаётся всегда.
+     *
+     * @param list<array<int, Point2D>> $frames
+     * @param list<array{int, int}> $edges
+     * @param array<int, Point2D>|null $from откуда идёт первый переход; без него первый кадр остаётся
+     *
+     * @return list<array<int, Point2D>>
+     */
+    private function thin(array $frames, array $edges, ?array $from = null): array
+    {
+        if ($this->motion === null || $frames === []) {
+            return $frames;
+        }
+
+        $result = [];
+        $count = count($frames);
+        $current = $from;
+        $index = 0;
+
+        if ($current === null) {
+            $current = $frames[0];
+            $result[] = $frames[0];
+            $index = 1;
+        }
+
+        while ($index < $count) {
+            $next = $index;
+
+            while ($next + 1 < $count && $this->motion->isTransitionPlanar($current, $frames[$next + 1], $edges)) {
+                $next++;
+            }
+
+            $result[] = $frames[$next];
+            $current = $frames[$next];
+            $index = $next + 1;
+        }
+
+        return $result;
+    }
+
+    /**
+     * Куда в поле поставить полюс. Годится любая точка, из которой видно
+     * всё поле, — звезда Татта такая, но бывает у самого края, и тогда
+     * после поворота рёбра поля прижаты к краю круга. Берётся лучшая из
+     * звезды, середины поля и точек между ними и вершинами: та, что дальше
+     * всех от сторон.
+     *
+     * @param list<Point2D> $polygon обход поля
+     */
+    private function getPole(array $polygon, Point2D $star): Point2D
+    {
+        $count = count($polygon);
+        $sign = 0.0;
+
+        for ($i = 0; $i < $count; $i++) {
+            $sign += self::orient($star, $polygon[$i], $polygon[($i + 1) % $count]);
+        }
+
+        $centroid = $this->geometry->averagePoint($polygon);
+        $candidates = [$star, $centroid];
+
+        foreach ($polygon as $vertex) {
+            foreach ([$star, $centroid] as $base) {
+                foreach ([0.25, 0.5] as $share) {
+                    $candidates[] = self::lerp($base, $vertex, $share);
+                }
+            }
+
+            $candidates[] = self::lerp($star, $centroid, 0.5);
+        }
+
+        $best = $star;
+        $bestDistance = -INF;
+
+        foreach ($candidates as $point) {
+            $distance = INF;
+
+            for ($i = 0; $i < $count; $i++) {
+                $a = $polygon[$i];
+                $b = $polygon[($i + 1) % $count];
+
+                if (self::orient($point, $a, $b) * $sign <= 0) {
+                    $distance = -INF;
+
+                    break;
+                }
+
+                $distance = min($distance, $this->geometry->distanceToSegment($point, $a, $b));
+            }
+
+            if ($distance > $bestDistance) {
+                [$best, $bestDistance] = [$point, $distance];
+            }
+        }
+
+        return $best;
+    }
+
+    /**
+     * Как положить итоговую укладку на конец поворота: внешнее поле —
+     * на окружность радиуса `TARGET_LIMIT` вокруг середины круга, поворот
+     * и, если надо, отражение — чтобы обход шёл в ту же сторону.
+     *
+     * @param array<int, Point2D> $layout
+     * @param array<array-key, Point2D> $stars
+     * @param array<array-key, list<int>> $walks грани, у которых звёзды есть в обоих рисунках
+     * @param list<int> $outer
+     * @param array<int, Point2D> $turned вершины в конце поворота
+     * @param array<array-key, Point2D> $turnedStars
+     *
+     * @return (callable(Point2D): Point2D)|null
+     */
+    private function getEndTransform(array $layout, array $stars, array $walks, array $outer, array $turned, array $turnedStars): ?callable
+    {
+        [$a, $b, $c] = [$layout[$outer[0]], $layout[$outer[1]], $layout[$outer[2]]];
+        $d = 2 * ($a->x * ($b->y - $c->y) + $b->x * ($c->y - $a->y) + $c->x * ($a->y - $b->y));
+
+        if (abs($d) < GeometryService::EPSILON) {
+            return null;
+        }
+
+        $sa = $a->x ** 2 + $a->y ** 2;
+        $sb = $b->x ** 2 + $b->y ** 2;
+        $sc = $c->x ** 2 + $c->y ** 2;
+        $centre = new Point2D(
+            ($sa * ($b->y - $c->y) + $sb * ($c->y - $a->y) + $sc * ($a->y - $b->y)) / $d,
+            ($sa * ($c->x - $b->x) + $sb * ($a->x - $c->x) + $sc * ($b->x - $a->x)) / $d,
+        );
+        $factor = self::TARGET_LIMIT / $this->geometry->distance($centre, $a);
+        // Сторону обхода сверяет само новое внешнее поле: в конце поворота
+        // его вершины видны из середины круга по радиусам — образам рёбер
+        // звезды, — и порядок их углов и есть порядок поля. Треугольники
+        // «звезда, ребро» тут не годятся: у полюса рёбра — кривые.
+        $turnSum = 0.0;
+        $layoutSum = 0.0;
+        $count = count($outer);
+
+        for ($i = 0; $i < $count; $i++) {
+            $p = $turned[$outer[$i]];
+            $q = $turned[$outer[($i + 1) % $count]];
+            $turnSum += self::wrapAngle(atan2($q->y, $q->x) - atan2($p->y, $p->x));
+            $p = $layout[$outer[$i]];
+            $q = $layout[$outer[($i + 1) % $count]];
+            $layoutSum += self::wrapAngle(atan2($q->y - $centre->y, $q->x - $centre->x) - atan2($p->y - $centre->y, $p->x - $centre->x));
+        }
+
+        $mirror = ($turnSum > 0) === ($layoutSum > 0) ? 1.0 : -1.0;
+
+        $dot = $cross = 0.0;
+
+        foreach ($outer as $vertex) {
+            $x = ($layout[$vertex]->x - $centre->x) * $factor * $mirror;
+            $y = ($layout[$vertex]->y - $centre->y) * $factor;
+            $dot += $x * $turned[$vertex]->x + $y * $turned[$vertex]->y;
+            $cross += $x * $turned[$vertex]->y - $y * $turned[$vertex]->x;
+        }
+
+        $angle = atan2($cross, $dot);
+        $cos = cos($angle);
+        $sin = sin($angle);
+
+        return static function (Point2D $point) use ($centre, $factor, $mirror, $cos, $sin): Point2D {
+            $x = ($point->x - $centre->x) * $factor * $mirror;
+            $y = ($point->y - $centre->y) * $factor;
+
+            return new Point2D($x * $cos - $y * $sin, $x * $sin + $y * $cos);
+        };
+    }
+
+    private static function wrapAngle(float $angle): float
+    {
+        return fmod(fmod($angle + M_PI, 2 * M_PI) + 2 * M_PI, 2 * M_PI) - M_PI;
+    }
+
+    private static function orient(Point2D $a, Point2D $b, Point2D $c): float
+    {
+        return ($b->x - $a->x) * ($c->y - $a->y) - ($b->y - $a->y) * ($c->x - $a->x);
+    }
+
+    /**
+     * Кадр с прямыми рёбрами.
+     *
+     * @param array<int, Point2D> $points
+     * @param array<string, array{int, int}> $edges
+     * @param array<string, list<list<float>>> $samples
+     */
+    private function getStraightFrame(array $points, array $edges, array $samples): InsideOutFrame
+    {
+        $paths = [];
+
+        foreach ($edges as $key => [$a, $b]) {
+            foreach ($samples[$key] as $part) {
+                $paths[$key][] = array_map(static fn (float $share): Point2D => self::lerp($points[$a], $points[$b], $share), $part);
+            }
+        }
+
+        return new InsideOutFrame(0.0, $points, $paths);
+    }
+
+    /**
+     * Кадр перехода: рёбра — ломаные, точки ставятся по длине, как
+     * на повороте.
+     *
+     * @param array{vertexes: array<int, Point2D>, chains: array<string, array{params: list<float>, points: list<Point2D>}>} $frame
+     * @param array<string, array{int, int}> $edges
+     * @param array<string, list<list<float>>> $samples
+     */
+    private function getChainFrame(array $frame, array $edges, array $samples): InsideOutFrame
+    {
+        $paths = [];
+
+        foreach ($edges as $key => [$a, $b]) {
+            ['params' => $params, 'points' => $points] = $frame['chains']['e:'.$a.':'.$b];
+            $last = count($params) - 1;
+            $at = static function (float $share) use ($params, $points, $last): Point2D {
+                $low = 0;
+                $high = $last;
+
+                while ($high - $low > 1) {
+                    $middle = intdiv($low + $high, 2);
+
+                    if ($params[$middle] <= $share) {
+                        $low = $middle;
+                    } else {
+                        $high = $middle;
+                    }
+                }
+
+                $span = $params[$high] - $params[$low];
+
+                return self::lerp($points[$low], $points[$high], $span > 0 ? ($share - $params[$low]) / $span : 0.0);
+            };
+
+            $parts = [];
+
+            foreach ($samples[$key] as $part) {
+                $parts[] = $this->getCurve($part, $at);
+            }
+
+            // Концы — ровно в вершинах.
+            $lastPart = count($parts) - 1;
+            $parts[0] = [$frame['vertexes'][$a], ...array_slice($parts[0], 1)];
+            $parts[$lastPart] = [...array_slice($parts[$lastPart], 0, -1), $frame['vertexes'][$b]];
+            $paths[$key] = $parts;
+        }
+
+        return new InsideOutFrame(0.0, $frame['vertexes'], $paths);
+    }
+
+    /**
+     * Время кадров: каждая часть получает свою долю, внутри части кадры
+     * идут по её собственному времени.
+     *
+     * @param list<list<InsideOutFrame>> $phases
+     *
+     * @return list<InsideOutFrame>
+     */
+    private function schedule(array $phases): array
+    {
+        $weights = [];
+
+        foreach ($phases as $index => $frames) {
+            $weights[] = $frames === [] ? 0.0 : self::PHASES[$index];
+        }
+
+        $total = array_sum($weights);
+        $result = [];
+        $begin = 0.0;
+
+        foreach ($phases as $index => $frames) {
+            $length = $weights[$index] / $total;
+            $count = count($frames);
+
+            foreach ($frames as $number => $frame) {
+                $local = match ($index) {
+                    0 => $number / $count,
+                    1 => $frame->moment,
+                    default => ($number + 1) / $count,
+                };
+                $moment = $begin + $length * $local;
+
+                if ($result !== [] && $moment <= $result[count($result) - 1]->moment) {
+                    continue;
+                }
+
+                $vertexes = $frame->vertexes;
+                ksort($vertexes);
+                $result[] = new InsideOutFrame($moment, $vertexes, $frame->edges, $frame->faded);
+            }
+
+            $begin += $length;
+        }
+
+        $last = array_pop($result);
+
+        if ($last !== null) {
+            $result[] = new InsideOutFrame(1.0, $last->vertexes, $last->edges, $last->faded);
+        }
+
+        return $result;
     }
 
     /**

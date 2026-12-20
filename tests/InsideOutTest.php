@@ -133,6 +133,97 @@ final class InsideOutTest extends AbstractTestCase
         }
     }
 
+    /**
+     * Пересечений нет ни в одном кадре, ни в переходах между ними — кроме
+     * бледного ребра, через которое проходит полюс. Раньше выпрямление
+     * смешивало повёрнутый рисунок с итоговым по точкам, и в этой смеси
+     * рёбра на Nested пересекались сотнями.
+     */
+    public function testFramesAndTransitionsStayPlanar(): void
+    {
+        $frames = $this->frames();
+
+        foreach ($frames as $index => $frame) {
+            [$points, $edges] = self::toGraph($frame, $frames[$index + 1] ?? $frame);
+            $next = isset($frames[$index + 1]) ? self::toGraph($frames[$index + 1], $frame)[0] : $points;
+
+            self::assertTrue(
+                self::factory()->motion()->isTransitionPlanar($points, $next, $edges),
+                sprintf('Переход из кадра %d (%.4f) не плоский.', $index, $frame->moment),
+            );
+        }
+    }
+
+    /**
+     * На Nested поле 3-16-15-12 огибает висящее кольцо, и смесь давала
+     * больше двухсот пересечений. Теперь после поворота все кадры плоские.
+     */
+    public function testNestedTurnsWithoutCrossings(): void
+    {
+        $frames = self::factory()->insideOutFrames()->connectionsToFrames(
+            self::loadGraph('Nested'),
+            new ZeroSlice(),
+            new OuterFace([3, 16, 15, 12]),
+        );
+        $checked = 0;
+
+        foreach ($frames as $frame) {
+            if ($frame->faded !== [] || $frame->moment < 0.6) {
+                continue;
+            }
+
+            [$points, $edges] = self::toGraph($frame, $frame);
+            self::assertTrue(
+                self::factory()->motion()->isTransitionPlanar($points, $points, $edges),
+                sprintf('Кадр %.4f не плоский.', $frame->moment),
+            );
+            $checked++;
+        }
+
+        self::assertGreaterThan(20, $checked);
+    }
+
+    /**
+     * Кадр как граф: точки ломаных — вершины, куски — рёбра. Бледные рёбра
+     * (в этом кадре или в соседнем) не считаются.
+     *
+     * @return array{array<int, Point2D>, list<array{int, int}>}
+     */
+    private static function toGraph(InsideOutFrame $frame, InsideOutFrame $neighbour): array
+    {
+        $points = $frame->vertexes;
+        $edges = [];
+        $id = 1_000_000;
+
+        foreach ($frame->edges as $key => $parts) {
+            [$a, $b] = array_map(intval(...), explode('-', $key));
+
+            $lastPart = count($parts) - 1;
+
+            foreach ($parts as $number => $part) {
+                $previous = null;
+                $last = count($part) - 1;
+
+                foreach ($part as $k => $point) {
+                    $current = match (true) {
+                        $k === 0 && $number === 0 => $a,
+                        $k === $last && $number === $lastPart => $b,
+                        default => $id++,
+                    };
+                    $points[$current] = $point;
+
+                    if ($previous !== null && ! isset($frame->faded[$key]) && ! isset($neighbour->faded[$key])) {
+                        $edges[] = [$previous, $current];
+                    }
+
+                    $previous = $current;
+                }
+            }
+        }
+
+        return [$points, $edges];
+    }
+
     public function testDisconnectedGraphIsExplained(): void
     {
         $this->expectException(IncompatibleConstraintException::class);
@@ -186,7 +277,7 @@ final class InsideOutTest extends AbstractTestCase
 
     private function getInsideOutService(): InsideOutService
     {
-        return new InsideOutService(self::factory()->create(), $this->getGeometryService());
+        return self::factory()->insideOutFrames();
     }
 
     /**
