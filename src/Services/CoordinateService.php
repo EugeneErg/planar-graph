@@ -24,10 +24,7 @@ final readonly class CoordinateService
 {
     public function __construct(
         private GeometryService $geometry,
-        private MotionService $motion,
         private ClearanceService $clearance,
-        private int $maxIterations = 800,
-        private float $accuracy = 0.01,
     ) {
     }
 
@@ -104,6 +101,14 @@ final readonly class CoordinateService
      * топологией. Вершины при этом сгущаются в плотных местах — расходятся
      * они уже на расслаблении.
      *
+     * Честна она только для трёхсвязного графа: кусок, который держится за
+     * остальное двумя точками (K4 на одной вершине вместе со связками
+     * склейки, хвост), Татт сплющивает в отрезок или в точку. Раньше тогда
+     * бралась начальная догадка, но и она бывала с пересечениями — на Nested
+     * с внешним полем 1-2-6-5 итоговая укладка выходила с четырьмя. Теперь
+     * в каждую грань ставится невидимая звезда, и граф становится
+     * трёхсвязным.
+     *
      * @param Edge[] $edges внутренние грани
      * @param array<int, Point2D> $coordinates
      *
@@ -113,39 +118,135 @@ final readonly class CoordinateService
     {
         $outerVertexes = array_flip($outerEdge->vertexes);
         $neighbours = array_diff_key($this->clearance->getNeighbours($edges), $outerVertexes);
-        $guess = $coordinates;
 
-        for ($iteration = 0; $iteration < $this->maxIterations; $iteration++) {
-            $shift = .0;
+        // Звезда в каждой внутренней грани: невидимая вершина, связанная со
+        // всеми вершинами грани. С ней граф трёхсвязен, и Татт не сплющивает
+        // кусок, держащийся за остальное двумя точками: две грани, общие
+        // для обеих сторон разреза, держат его своими звёздами.
+        foreach (array_values($edges) as $index => $face) {
+            $star = -1 - $index;
+            $around = array_values(array_unique($face->vertexes));
+            $neighbours[$star] = array_combine($around, $around);
+            $coordinates[$star] = $this->geometry->averagePoint(array_map(static fn (int $item): Point2D => $coordinates[$item], $around));
 
-            foreach ($neighbours as $vertex => $vertexNeighbours) {
-                if ($vertexNeighbours === []) {
-                    continue;
+            foreach ($around as $vertex) {
+                if (! isset($outerVertexes[$vertex])) {
+                    $neighbours[$vertex][$star] = $star;
                 }
-
-                $moved = $this->geometry->averagePoint(
-                    array_map(static fn (int $item): Point2D => $coordinates[$item], $vertexNeighbours),
-                );
-                $shift = max($shift, $this->geometry->distance($coordinates[$vertex], $moved));
-                $coordinates[$vertex] = $moved;
-            }
-
-            if ($shift < $this->accuracy) {
-                break;
             }
         }
 
-        // Татт честен только для трёхсвязного графа. Кусок, который держится
-        // за остальное двумя точками (цепочка, K4 на одной вершине вместе со
-        // связками склейки), он сплющивает в отрезок или в точку, и
-        // расслабление такое уже не разведёт. Тогда остаётся догадка: она
-        // тоже плоская, только кривее.
-        $all = $this->motion->getEdges($this->clearance->getNeighbours(array_merge([$outerEdge], $edges)));
+        $coordinates = $this->solveTutte($neighbours, $coordinates);
 
-        // Сравнивается самый узкий просвет: вопрос в том, не слиплось ли что-то.
-        return ($this->clearance->getScore($coordinates, $all)[0] ?? .0) < ($this->clearance->getScore($guess, $all)[0] ?? .0)
-            ? $guess
-            : $coordinates;
+        return array_filter($coordinates, static fn (int $vertex): bool => $vertex >= 0, ARRAY_FILTER_USE_KEY);
+    }
+
+    /**
+     * Татт точно: каждая внутренняя вершина — среднее своих соседей.
+     * Это линейная система с симметричной положительно определённой
+     * матрицей (лапласиан без закреплённых вершин), и сопряжённые
+     * градиенты решают её за число шагов порядка числа вершин. Простые
+     * итерации («сесть в среднее соседей, повторить») останавливались по
+     * сдвигу в сотую долю, а в укладке с маленькой внешней гранью вершины
+     * в глубине стоят друг от друга ближе сотой: недосчитанная укладка
+     * выходила с пересечениями.
+     *
+     * @param array<int, array<int, int>> $neighbours внутренние вершины => соседи
+     * @param array<int, Point2D> $coordinates закреплённые вершины — на своих местах
+     *
+     * @return array<int, Point2D>
+     */
+    private function solveTutte(array $neighbours, array $coordinates): array
+    {
+        $free = array_keys(array_filter($neighbours, static fn (array $around): bool => $around !== []));
+        $index = array_flip($free);
+        $size = count($free);
+
+        if ($size === 0) {
+            return $coordinates;
+        }
+
+        foreach (['x', 'y'] as $axis) {
+            $rhs = array_fill(0, $size, 0.0);
+            $value = array_fill(0, $size, 0.0);
+
+            foreach ($free as $i => $vertex) {
+                $value[$i] = $coordinates[$vertex]->{$axis};
+
+                foreach ($neighbours[$vertex] as $other) {
+                    if (! isset($index[$other])) {
+                        $rhs[$i] += $coordinates[$other]->{$axis};
+                    }
+                }
+            }
+
+            $product = self::multiply($value, $free, $neighbours, $index);
+            $residual = array_map(static fn (float $b, float $ax): float => $b - $ax, $rhs, $product);
+            $direction = $residual;
+            $norm = array_sum(array_map(static fn (float $r): float => $r * $r, $residual));
+            $limit = 1e-24 * max(1.0, array_sum(array_map(static fn (float $b): float => $b * $b, $rhs)));
+
+            for ($step = 0; $step < 4 * $size + 10 && $norm > $limit; $step++) {
+                $applied = self::multiply($direction, $free, $neighbours, $index);
+                $curvature = array_sum(array_map(static fn (float $p, float $ap): float => $p * $ap, $direction, $applied));
+
+                if ($curvature <= 0.0) {
+                    break;
+                }
+
+                $alpha = $norm / $curvature;
+
+                foreach ($value as $i => $current) {
+                    $value[$i] = $current + $alpha * $direction[$i];
+                    $residual[$i] -= $alpha * $applied[$i];
+                }
+
+                $next = array_sum(array_map(static fn (float $r): float => $r * $r, $residual));
+                $beta = $next / $norm;
+                $norm = $next;
+
+                foreach ($direction as $i => $current) {
+                    $direction[$i] = $residual[$i] + $beta * $current;
+                }
+            }
+
+            foreach ($free as $i => $vertex) {
+                $coordinates[$vertex] = $axis === 'x'
+                    ? new Point2D($value[$i], $coordinates[$vertex]->y)
+                    : new Point2D($coordinates[$vertex]->x, $value[$i]);
+            }
+        }
+
+        return $coordinates;
+    }
+
+    /**
+     * Лапласиан без закреплённых вершин, умноженный на вектор.
+     *
+     * @param array<int, float> $vector
+     * @param list<int> $free
+     * @param array<int, array<int, int>> $neighbours
+     * @param array<int, int> $index
+     *
+     * @return array<int, float>
+     */
+    private static function multiply(array $vector, array $free, array $neighbours, array $index): array
+    {
+        $result = [];
+
+        foreach ($free as $i => $vertex) {
+            $sum = count($neighbours[$vertex]) * $vector[$i];
+
+            foreach ($neighbours[$vertex] as $other) {
+                if (isset($index[$other])) {
+                    $sum -= $vector[$index[$other]];
+                }
+            }
+
+            $result[$i] = $sum;
+        }
+
+        return $result;
     }
 
     /**

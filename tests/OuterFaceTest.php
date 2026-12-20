@@ -79,6 +79,42 @@ final class OuterFaceTest extends AbstractTestCase
     }
 
     /**
+     * У Nested на точках сочленения висят K4 и хвост с треугольником. Пока
+     * Татт считался без звёзд в гранях, он сплющивал такие куски, а догадка,
+     * которую брали вместо него, бывала с пересечениями: с этими внешними
+     * полями укладка выходила с 4 и 2 пересечениями, а часть вершин лежала
+     * в одной точке.
+     *
+     * @param int[] $face
+     */
+    #[DataProvider('getNestedFaces')]
+    public function testHangingPiecesStayApartWithAnyOuterFace(array $face): void
+    {
+        $connections = self::loadGraph('Nested');
+        $layout = $this->getPlanarService()
+            ->connectionsToCoordinates($connections, new SliceAggregate(new ZeroSlice()), outerFace: new OuterFace($face));
+
+        self::assertSame(0, self::countCrossings($connections, $layout));
+
+        foreach ($layout as $vertex => $point) {
+            foreach ($layout as $other => $otherPoint) {
+                if ($vertex < $other) {
+                    self::assertGreaterThan(1.0, hypot($point->x - $otherPoint->x, $point->y - $otherPoint->y), sprintf('Вершины %d и %d слиплись.', $vertex, $other));
+                }
+            }
+        }
+    }
+
+    /**
+     * @return iterable<string, array{int[]}>
+     */
+    public static function getNestedFaces(): iterable
+    {
+        yield '1-2-6-5' => [[1, 2, 6, 5]];
+        yield '3-16-15-12' => [[3, 16, 15, 12]];
+    }
+
+    /**
      * Поле в одном несвязном куске не трогает соседний кусок.
      */
     public function testFaceInOneComponentLeavesOtherAlone(): void
