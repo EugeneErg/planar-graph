@@ -99,6 +99,21 @@ final readonly class InsideOutService
     /** Сколько кадров превращения на сфере, кроме сгущения у проходов полюса. */
     private const int MORPH_MOMENTS = 60;
 
+    /** Угол у вершины, начиная с которого ребру хватает обычного числа точек. */
+    private const float WIDE_ANGLE = M_PI / 4;
+
+    /** Больше стольких точек на ребре не бывает. */
+    private const int MAX_SAMPLES = 200;
+
+    /** Рёбра вершины, выходящие под меньшим углом, на рисунке сливаются. */
+    private const float MERGED_ANGLE = M_PI / 180;
+
+    /** Вершина ближе этой доли радиуса к краю круга лежит у самого полюса. */
+    private const float RIM_BAND = 0.02;
+
+    /** По какой точке ребра от вершины меряется, куда оно выходит. */
+    private const int LEAVING_POINT = 6;
+
     /** Точек на ребре А, пока на сфере отматывается доводка. */
     private const int UNWIND_SAMPLES = 32;
 
@@ -112,6 +127,13 @@ final readonly class InsideOutService
     private const float PIECE = 0.02;
 
     private const int MAX_DEPTH = 24;
+
+    /**
+     * Насколько ломаная, по которой меряется кривая ребра, может отходить
+     * от неё. Рёбра вершины, вышедшие под малым углом, на сфере идут
+     * в десятитысячных друг от друга, и грубее ломаная их перехлёстывает.
+     */
+    private const float CURVE_TOLERANCE = 2e-5;
 
     /** Скачок точки между кадрами, после которого ребро бледнеет, в радиусах круга. */
     private const float JUMP = 0.25;
@@ -352,10 +374,14 @@ final readonly class InsideOutService
                 );
             }
 
-            $states[] = ['vertexes' => array_map($turnPoint, $flat), 'chains' => $chains];
+            $states[] = ['vertexes' => array_map($turnPoint, $flat), 'chains' => $chains, 'plane' => $flat];
         }
 
-        array_push($states, ...$morphed);
+        // Начало перехода — тот же Татт, перенесённый поворотом: промежуток
+        // от доводки А до него идёт по листу, а не по точкам на сфере.
+        foreach ($morphed as $index => $state) {
+            $states[] = $index === 0 ? $state + ['plane' => $plane] : $state;
+        }
 
         foreach ($this->thin($after['polish'], array_values($edges), $after['frames'][count($after['frames']) - 1]) as $layout) {
             $points = array_map($toEnd, $layout);
@@ -372,7 +398,7 @@ final readonly class InsideOutService
         $states = $this->shrink($states);
         $path = self::getPath($states);
         $crossings = $this->getMovingCrossings($states, $path, $edges, $axis);
-        $samples = $this->getSamples($crossings, $edges);
+        $samples = $this->getSamples($crossings, $edges, $this->getSampleCounts($edges, [$plane, $end]));
         $sphere = $this->getSphereFrames($edges, $samples, $crossings, $states, $path, $axis);
 
         return array_map(
@@ -425,6 +451,50 @@ final readonly class InsideOutService
     }
 
     /**
+     * Сколько точек нужно ребру. Два ребра, выходящие из вершины под малым
+     * углом, на сфере идут длинными почти параллельными кривыми, и хорды
+     * ломаных с обычным числом точек перехлёстываются, хотя сами кривые
+     * не пересекаются. Точек ребру тем больше, чем уже угол у его концов
+     * в начальном и итоговом рисунке.
+     *
+     * @param array<string, array{int, int}> $edges
+     * @param list<array<int, Point2D>> $layouts
+     *
+     * @return array<string, int>
+     */
+    private function getSampleCounts(array $edges, array $layouts): array
+    {
+        $directions = [];
+
+        foreach ($layouts as $index => $layout) {
+            foreach ($edges as $key => [$a, $b]) {
+                $directions[$index][$a][$key] = atan2($layout[$b]->y - $layout[$a]->y, $layout[$b]->x - $layout[$a]->x);
+                $directions[$index][$b][$key] = atan2($layout[$a]->y - $layout[$b]->y, $layout[$a]->x - $layout[$b]->x);
+            }
+        }
+
+        $result = [];
+
+        foreach ($edges as $key => [$a, $b]) {
+            $narrowest = M_PI;
+
+            foreach ($directions as $around) {
+                foreach ([$a, $b] as $vertex) {
+                    foreach ($around[$vertex] as $other => $direction) {
+                        if ($other !== $key) {
+                            $narrowest = min($narrowest, abs(self::wrapAngle($direction - $around[$vertex][$key])));
+                        }
+                    }
+                }
+            }
+
+            $result[$key] = (int) min(self::MAX_SAMPLES, max($this->edgeSamples, ceil($this->edgeSamples * self::WIDE_ANGLE / max($narrowest, 1e-6))));
+        }
+
+        return $result;
+    }
+
+    /**
      * Поворот сферы, и на нём же — превращение раскладки: пока сфера
      * поворачивается, раскладка А на ней превращается в раскладку Б. Кадр —
      * состояние превращения, перенесённое назад на остаток поворота; перенос —
@@ -435,7 +505,7 @@ final readonly class InsideOutService
      * @param array<string, array{int, int}> $edges
      * @param array<string, list<list<float>>> $samples
      * @param array<string, list<array{float, float}>> $crossings
-     * @param list<array{vertexes: array<int, Point2D>, chains: array<string, array{params: list<float>, points: list<Point2D>}>}> $states
+     * @param list<array{vertexes: array<int, Point2D>, chains: array<string, array{params: list<float>, points: list<Point2D>}>, plane?: array<int, Point2D>, factor?: float}> $states
      * @param list<float> $path
      * @param array{float, float, float} $axis
      *
@@ -470,7 +540,7 @@ final readonly class InsideOutService
      * ищутся на каждом шаге сетки по времени, а проход уточняется делением
      * пополам.
      *
-     * @param list<array{vertexes: array<int, Point2D>, chains: array<string, array{params: list<float>, points: list<Point2D>}>}> $states
+     * @param list<array{vertexes: array<int, Point2D>, chains: array<string, array{params: list<float>, points: list<Point2D>}>, plane?: array<int, Point2D>, factor?: float}> $states
      * @param list<float> $path
      * @param array<string, array{int, int}> $edges
      * @param array{float, float, float} $axis
@@ -489,7 +559,7 @@ final readonly class InsideOutService
             // и насколько полюс до неё не дошёл.
             $find = function (float $moment) use ($states, $path, $a, $b, $axis, $side, $sign): array {
                 $share = self::getShare($path, $moment);
-                $at = fn (float $along): array => self::up($this->getStatePoint($states, $share, $a, $b, $along));
+                $at = fn (float $along): array => self::up($this->getStatePoint($states, $share, $a, $b, $along, $axis));
                 $found = [];
                 $previous = self::dot($at(0.0), $axis);
 
@@ -642,7 +712,7 @@ final readonly class InsideOutService
      * и почти никакого движения — забрала бы себе большую часть времени,
      * а выпрямление проскочило бы за миг.
      *
-     * @param list<array{vertexes: array<int, Point2D>, chains: array<string, array{params: list<float>, points: list<Point2D>}>}> $states
+     * @param list<array{vertexes: array<int, Point2D>, chains: array<string, array{params: list<float>, points: list<Point2D>}>, plane?: array<int, Point2D>, factor?: float}> $states
      *
      * @return list<float>
      */
@@ -695,9 +765,9 @@ final readonly class InsideOutService
      * Состояние сжимается к середине — это гомеоморфизм, плоское остаётся
      * плоским.
      *
-     * @param list<array{vertexes: array<int, Point2D>, chains: array<string, array{params: list<float>, points: list<Point2D>}>}> $states
+     * @param list<array{vertexes: array<int, Point2D>, chains: array<string, array{params: list<float>, points: list<Point2D>}>, plane?: array<int, Point2D>, factor?: float}> $states
      *
-     * @return list<array{vertexes: array<int, Point2D>, chains: array<string, array{params: list<float>, points: list<Point2D>}>}>
+     * @return list<array{vertexes: array<int, Point2D>, chains: array<string, array{params: list<float>, points: list<Point2D>}>, plane?: array<int, Point2D>, factor?: float}>
      */
     private function shrink(array $states): array
     {
@@ -728,7 +798,8 @@ final readonly class InsideOutService
                     static fn (array $chain): array => ['params' => $chain['params'], 'points' => array_map($scale, $chain['points'])],
                     $state['chains'],
                 ),
-            ];
+                'factor' => $factor,
+            ] + (isset($state['plane']) ? ['plane' => $state['plane']] : []);
         }
 
         return $result;
@@ -737,13 +808,25 @@ final readonly class InsideOutService
     /**
      * Точка ребра a→b в промежуточном состоянии.
      *
-     * @param list<array{vertexes: array<int, Point2D>, chains: array<string, array{params: list<float>, points: list<Point2D>}>}> $states
+     * @param list<array{vertexes: array<int, Point2D>, chains: array<string, array{params: list<float>, points: list<Point2D>}>, plane?: array<int, Point2D>, factor?: float}> $states
+     * @param array{float, float, float} $axis
      */
-    private function getStatePoint(array $states, float $share, int $a, int $b, float $along): Point2D
+    private function getStatePoint(array $states, float $share, int $a, int $b, float $along, array $axis): Point2D
     {
         $low = min((int) floor($share), count($states) - 1);
         $high = min($low + 1, count($states) - 1);
         $mix = $share - $low;
+
+        // Пока доводка отматывается, рисунок движется по листу, и по прямой
+        // между состояниями идут точки листа: так переход между ними
+        // плоский. Точки на сфере, сдвинутые по прямой, этого не обещают.
+        if (isset($states[$low]['plane'], $states[$high]['plane'])) {
+            $from = self::lerp($states[$low]['plane'][$a], $states[$high]['plane'][$a], $mix);
+            $to = self::lerp($states[$low]['plane'][$b], $states[$high]['plane'][$b], $mix);
+
+            return self::turnPlane(self::lerp($from, $to, $along), $axis, self::getFactor($states, $low, $high, $mix));
+        }
+
         $key = 'e:'.min($a, $b).':'.max($a, $b);
         $at = $a < $b ? $along : 1 - $along;
 
@@ -752,6 +835,45 @@ final readonly class InsideOutService
             self::getChainPoint($states[$high]['chains'][$key], $at),
             $mix,
         );
+    }
+
+    /**
+     * Вершина в промежуточном состоянии.
+     *
+     * @param list<array{vertexes: array<int, Point2D>, chains: array<string, array{params: list<float>, points: list<Point2D>}>, plane?: array<int, Point2D>, factor?: float}> $states
+     * @param array{float, float, float} $axis
+     */
+    private static function getStateVertex(array $states, int $low, int $high, float $mix, int $vertex, array $axis): Point2D
+    {
+        if (isset($states[$low]['plane'], $states[$high]['plane'])) {
+            return self::turnPlane(
+                self::lerp($states[$low]['plane'][$vertex], $states[$high]['plane'][$vertex], $mix),
+                $axis,
+                self::getFactor($states, $low, $high, $mix),
+            );
+        }
+
+        return self::lerp($states[$low]['vertexes'][$vertex], $states[$high]['vertexes'][$vertex], $mix);
+    }
+
+    /**
+     * @param list<array{vertexes: array<int, Point2D>, chains: array<string, array{params: list<float>, points: list<Point2D>}>, plane?: array<int, Point2D>, factor?: float}> $states
+     */
+    private static function getFactor(array $states, int $low, int $high, float $mix): float
+    {
+        return ($states[$low]['factor'] ?? 1.0) * (1 - $mix) + ($states[$high]['factor'] ?? 1.0) * $mix;
+    }
+
+    /**
+     * Точка листа, перенесённая поворотом на пол-оборота и сжатая к середине.
+     *
+     * @param array{float, float, float} $axis
+     */
+    private static function turnPlane(Point2D $point, array $axis, float $factor): Point2D
+    {
+        $turned = self::down(self::rotate(self::up($point), $axis, M_PI));
+
+        return new Point2D($turned->x * $factor, $turned->y * $factor);
     }
 
     /**
@@ -781,7 +903,7 @@ final readonly class InsideOutService
     /**
      * Состояние перехода, перенесённое на сферу в момент поворота.
      *
-     * @param list<array{vertexes: array<int, Point2D>, chains: array<string, array{params: list<float>, points: list<Point2D>}>}> $states
+     * @param list<array{vertexes: array<int, Point2D>, chains: array<string, array{params: list<float>, points: list<Point2D>}>, plane?: array<int, Point2D>, factor?: float}> $states
      * @param array<string, array{int, int}> $edges
      * @param list<float> $path доля пути у каждого состояния
      * @param float $progress пройденная доля пути
@@ -797,14 +919,14 @@ final readonly class InsideOutService
         $mix = $share - $low;
         $vertexes = [];
 
-        foreach ($states[$low]['vertexes'] as $vertex => $point) {
-            $vertexes[$vertex] = $back(self::lerp($point, $states[$high]['vertexes'][$vertex], $mix));
+        foreach (array_keys($states[$low]['vertexes']) as $vertex) {
+            $vertexes[$vertex] = $back(self::getStateVertex($states, $low, $high, $mix, $vertex, $axis));
         }
 
         $paths = [];
 
         foreach ($edges as $key => [$a, $b]) {
-            $at = fn (float $along): Point2D => $back($this->getStatePoint($states, $share, $a, $b, $along));
+            $at = fn (float $along): Point2D => $back($this->getStatePoint($states, $share, $a, $b, $along, $axis));
             $parts = [];
 
             foreach ($samples[$key] as $part) {
@@ -832,6 +954,45 @@ final readonly class InsideOutService
         $grown = 1 + (self::TARGET_LIMIT / self::SPREAD - 1) * $progress;
         $zoom = max(1.0, min($grown, self::TARGET_LIMIT / max($farthest, 1e-9)));
         $scale = static fn (Point2D $point): Point2D => new Point2D($point->x * $zoom, $point->y * $zoom);
+        // Возле полюса проекция сплющивает углы: рёбра вершины выходят из неё
+        // почти по одной касательной и идут вплотную, в десятитысячных друг
+        // от друга. Различить их на рисунке нельзя, а ломаные из конечного
+        // числа точек перехлёстываются. Такие рёбра бледнеют, как и те, что
+        // полюс режет: это то же растяжение у полюса.
+        $near = [];
+        $leaving = [];
+
+        foreach ($paths as $key => $parts) {
+            [$a, $b] = $edges[$key];
+            $head = $parts[0];
+            $tail = array_reverse($parts[count($parts) - 1]);
+            $leaving[$a][$key] = $head[min(self::LEAVING_POINT, count($head) - 1)];
+            $leaving[$b][$key] = $tail[min(self::LEAVING_POINT, count($tail) - 1)];
+        }
+
+        foreach ($leaving as $vertex => $points) {
+            // Вершина у самого полюса: все её рёбра обегают край круга.
+            if (hypot($vertexes[$vertex]->x, $vertexes[$vertex]->y) > 2 * (1 - self::RIM_BAND)) {
+                $near += array_fill_keys(array_keys($points), true);
+
+                continue;
+            }
+
+            $directions = [];
+
+            foreach ($points as $key => $point) {
+                $directions[$key] = atan2($point->y - $vertexes[$vertex]->y, $point->x - $vertexes[$vertex]->x);
+            }
+
+            foreach ($directions as $key => $direction) {
+                foreach ($directions as $other => $second) {
+                    if ($key !== $other && abs(self::wrapAngle($direction - $second)) < self::MERGED_ANGLE) {
+                        $near[$key] = true;
+                    }
+                }
+            }
+        }
+
         $vertexes = array_map($scale, $vertexes);
         $paths = array_map(
             static fn (array $parts): array => array_map(static fn (array $part): array => array_map($scale, $part), $parts),
@@ -841,7 +1002,7 @@ final readonly class InsideOutService
         // Время идёт с разгоном и торможением, как у поворота.
         $time = acos(max(-1.0, min(1.0, 1 - 2 * $moment))) / M_PI;
 
-        return new InsideOutFrame($time, $vertexes, $paths);
+        return new InsideOutFrame($time, $vertexes, $paths, $near);
     }
 
     /**
@@ -1358,20 +1519,22 @@ final readonly class InsideOutService
      * @param array<string, array{int, int}> $edges
      *
      * @return array<string, list<list<float>>>
+     * @param array<string, int> $counts сколько долей у ребра; у какого нет — `edgeSamples`
      */
-    private function getSamples(array $crossings, array $edges): array
+    private function getSamples(array $crossings, array $edges, array $counts = []): array
     {
         $result = [];
 
         foreach (array_keys($edges) as $key) {
+            $samples = $counts[$key] ?? $this->edgeSamples;
             $cuts = array_map(static fn (array $crossing): float => $crossing[0], $crossings[$key] ?? []);
             sort($cuts);
             $parts = [];
             $part = [0.0];
-            $gap = 0.5 / $this->edgeSamples;
+            $gap = 0.5 / $samples;
 
-            for ($k = 1; $k < $this->edgeSamples; $k++) {
-                $share = $k / $this->edgeSamples;
+            for ($k = 1; $k < $samples; $k++) {
+                $share = $k / $samples;
                 $near = array_filter($cuts, static fn (float $cut): bool => abs($cut - $share) < $gap);
 
                 if ($near === []) {
@@ -1398,8 +1561,8 @@ final readonly class InsideOutService
                     $first = $points[0];
                     $last = $points[count($points) - 1];
                     $parts[$number] = array_map(
-                        fn (int $k): float => $first + ($last - $first) * $k / $this->edgeSamples,
-                        range(0, $this->edgeSamples),
+                        fn (int $k): float => $first + ($last - $first) * $k / $samples,
+                        range(0, $samples),
                     );
                 }
             }
@@ -1636,7 +1799,7 @@ final readonly class InsideOutService
                 }
             }
 
-            $result[] = new InsideOutFrame($frame->moment, $frame->vertexes, $frame->edges, $faded + ($jumped[$index] ?? []));
+            $result[] = new InsideOutFrame($frame->moment, $frame->vertexes, $frame->edges, $faded + $frame->faded + ($jumped[$index] ?? []));
         }
 
         return $result;
@@ -1676,7 +1839,7 @@ final readonly class InsideOutService
 
             if ($depth < self::MAX_DEPTH && (
                 $this->geometry->distance($previous, $point) > self::PIECE
-                || $this->geometry->distanceToSegment($middlePoint, $previous, $point) > self::PIECE / 20
+                || $this->geometry->distanceToSegment($middlePoint, $previous, $point) > self::CURVE_TOLERANCE
             )) {
                 $stack[] = [$middle, $middlePoint, $depth + 1];
 
@@ -1715,7 +1878,12 @@ final readonly class InsideOutService
         $k = 0;
 
         for ($i = 1; $i < $count - 1; $i++) {
-            $goal = $total * $i / ($count - 1);
+            // Точки гуще у концов: рёбра вершины выходят из неё под малым углом
+            // и расходятся пропорционально расстоянию от неё, а хорда
+            // проседает пропорционально квадрату шага. При шаге, растущем
+            // как корень из расстояния (косинусная расстановка), хорда не
+            // доходит до соседнего ребра на любом расстоянии сразу.
+            $goal = $total * (0.5 - 0.5 * cos(M_PI * $i / ($count - 1)));
 
             while ($k < $steps - 1 && $lengths[$k + 1] < $goal) {
                 $k++;
