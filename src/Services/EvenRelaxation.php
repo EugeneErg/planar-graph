@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Graphs\Services;
 
+use EugeneErg\Graphs\Aggregates\ClearanceCache;
 use EugeneErg\Graphs\ValueObjects\Edge;
 use EugeneErg\Graphs\ValueObjects\Point2D;
 
@@ -77,6 +78,7 @@ final readonly class EvenRelaxation implements RelaxationInterface
 
         $steps = [$coordinates];
         $ideal = $this->getIdealLength($outerEdge, $coordinates);
+        $cache = new ClearanceCache($this->geometry, $coordinates, $lines);
 
         // Сначала расширяются самые узкие места, потом, не давая самому
         // узкому просесть, выравнивается остальное: иначе выравнивание
@@ -107,10 +109,11 @@ final readonly class EvenRelaxation implements RelaxationInterface
                 $moves = [];
 
                 foreach ($movable as $vertex) {
-                    $moved = $this->getEvenMove($vertex, $coordinates, $lines, $incident, $step, $even);
+                    $moved = $this->getEvenMove($vertex, $coordinates, $lines, $incident, $step, $even, $cache);
 
                     if ($moved !== null) {
                         $coordinates[$vertex] = $moved;
+                        $cache->move($vertex, $moved);
                         $moves[] = [$vertex, $moved];
                     }
                 }
@@ -145,72 +148,54 @@ final readonly class EvenRelaxation implements RelaxationInterface
     /**
      * Лучший шаг вершины по просветам всего рисунка, или null.
      *
-     * Для каждой другой вершины заранее считается её просвет без участия
-     * этой: пока шагает одна, у остальных меняются только расстояния до неё
-     * и до её рёбер.
+     * Для каждой другой вершины заранее известен её просвет без участия
+     * этой (`ClearanceCache`): пока шагает одна, у остальных меняются только
+     * расстояния до неё и до её рёбер.
      *
      * @param array<int, Point2D> $coordinates
      * @param array<int, array{int, int}> $lines
      * @param array<int, int[]> $incident
      */
-    private function getEvenMove(int $vertex, array $coordinates, array $lines, array $incident, float $step, bool $even): ?Point2D
+    private function getEvenMove(int $vertex, array $coordinates, array $lines, array $incident, float $step, bool $even, ClearanceCache $cache): ?Point2D
     {
-        $base = [];
-
-        foreach ($coordinates as $other => $point) {
-            if ($other === $vertex) {
-                continue;
-            }
-
-            $clearance = INF;
-
-            foreach ($coordinates as $third => $thirdPoint) {
-                if ($third !== $other && $third !== $vertex) {
-                    $clearance = min($clearance, $this->geometry->distance($point, $thirdPoint));
-                }
-            }
-
-            foreach ($lines as [$vertexA, $vertexB]) {
-                if ($vertexA !== $other && $vertexB !== $other && $vertexA !== $vertex && $vertexB !== $vertex) {
-                    $clearance = min($clearance, $this->geometry->distanceToSegment($point, $coordinates[$vertexA], $coordinates[$vertexB]));
-                }
-            }
-
-            $base[$other] = $clearance;
-        }
+        $base = $cache->without($vertex);
 
         $own = $incident[$vertex] ?? [];
-        $clearances = function (Point2D $at) use ($vertex, $coordinates, $lines, $own, $base): array {
-            $result = [];
-            $mine = INF;
+        $others = [];
 
-            foreach ($base as $other => $clearance) {
-                $point = $coordinates[$other];
-                $distance = $this->geometry->distance($point, $at);
-                $mine = min($mine, $distance);
-                $clearance = min($clearance, $distance);
+        foreach ($base as $other => $clearance) {
+            $point = $coordinates[$other];
+            $neighbours = [];
 
-                foreach ($own as $neighbour) {
-                    if ($neighbour !== $other) {
-                        $clearance = min($clearance, $this->geometry->distanceToSegment($point, $at, $coordinates[$neighbour]));
-                    }
-                }
-
-                $result[] = $clearance;
-            }
-
-            foreach ($lines as [$vertexA, $vertexB]) {
-                if ($vertexA !== $vertex && $vertexB !== $vertex) {
-                    $mine = min($mine, $this->geometry->distanceToSegment($at, $coordinates[$vertexA], $coordinates[$vertexB]));
+            foreach ($own as $neighbour) {
+                if ($neighbour !== $other) {
+                    $neighbours[] = [$coordinates[$neighbour]->x, $coordinates[$neighbour]->y];
                 }
             }
 
-            $result[] = $mine;
-            sort($result);
+            $others[] = [$point->x, $point->y, $clearance, $neighbours];
+        }
 
-            return $result;
-        };
+        $segments = [];
 
+        foreach ($lines as [$vertexA, $vertexB]) {
+            if ($vertexA !== $vertex && $vertexB !== $vertex) {
+                $segments[] = [$coordinates[$vertexA]->x, $coordinates[$vertexA]->y, $coordinates[$vertexB]->x, $coordinates[$vertexB]->y];
+            }
+        }
+
+        $box = [INF, INF, -INF, -INF];
+
+        foreach ($own as $neighbour) {
+            $box = [
+                min($box[0], $coordinates[$neighbour]->x),
+                min($box[1], $coordinates[$neighbour]->y),
+                max($box[2], $coordinates[$neighbour]->x),
+                max($box[3], $coordinates[$neighbour]->y),
+            ];
+        }
+
+        $clearances = static fn (Point2D $at): array => self::getClearances($at->x, $at->y, $others, $segments, $box);
         $origin = $coordinates[$vertex];
         $best = $clearances($origin);
         $result = null;
@@ -226,6 +211,78 @@ final readonly class EvenRelaxation implements RelaxationInterface
         }
 
         return $result;
+    }
+
+    /**
+     * Просветы всех вершин по возрастанию, если шагающая вершина встанет
+     * в (x, y). Считается на числах, без точек-объектов: это самое горячее
+     * место расслабления, и формулы те же, что в `GeometryService::distance`
+     * и `distanceToSegment`, — значения совпадают до бита.
+     *
+     * @param list<array{float, float, float, list<array{float, float}>}> $others другие вершины: x, y, просвет без шагающей, соседи шагающей кроме этой
+     * @param list<array{float, float, float, float}> $segments чужие для шагающей рёбра
+     * @param array{float, float, float, float} $box прямоугольник соседей шагающей вершины
+     *
+     * @return list<float>
+     */
+    private static function getClearances(float $x, float $y, array $others, array $segments, array $box): array
+    {
+        $result = [];
+        $mine = INF;
+        // Рёбра шагающей вершины лежат в прямоугольнике её соседей и её
+        // самой: вершине, которая от этого прямоугольника дальше своего
+        // просвета, шаг ничего не меняет — ни расстояния до вершины, ни
+        // до её рёбер считать незачем.
+        [$minX, $minY, $maxX, $maxY] = [min($box[0], $x), min($box[1], $y), max($box[2], $x), max($box[3], $y)];
+
+        foreach ($others as [$pointX, $pointY, $clearance, $neighbours]) {
+            $distance = sqrt(($pointX - $x) ** 2 + ($pointY - $y) ** 2);
+            $mine = min($mine, $distance);
+            $outsideX = max($minX - $pointX, .0, $pointX - $maxX);
+            $outsideY = max($minY - $pointY, .0, $pointY - $maxY);
+
+            if ($outsideX ** 2 + $outsideY ** 2 < $clearance ** 2) {
+                $clearance = min($clearance, $distance);
+
+                foreach ($neighbours as [$neighbourX, $neighbourY]) {
+                    $clearance = min($clearance, self::toSegment($pointX, $pointY, $x, $y, $neighbourX, $neighbourY));
+                }
+            }
+
+            $result[] = $clearance;
+        }
+
+        foreach ($segments as [$ax, $ay, $bx, $by]) {
+            $outsideX = max(min($ax, $bx) - $x, .0, $x - max($ax, $bx));
+            $outsideY = max(min($ay, $by) - $y, .0, $y - max($ay, $by));
+
+            if ($outsideX ** 2 + $outsideY ** 2 < $mine ** 2) {
+                $mine = min($mine, self::toSegment($x, $y, $ax, $ay, $bx, $by));
+            }
+        }
+
+        $result[] = $mine;
+        sort($result);
+
+        return $result;
+    }
+
+    /**
+     * `GeometryService::distanceToSegment` на числах.
+     */
+    private static function toSegment(float $pointX, float $pointY, float $ax, float $ay, float $bx, float $by): float
+    {
+        $x = $bx - $ax;
+        $y = $by - $ay;
+        $length = $x ** 2 + $y ** 2;
+
+        if ($length < GeometryService::EPSILON) {
+            return sqrt(($pointX - $ax) ** 2 + ($pointY - $ay) ** 2);
+        }
+
+        $ratio = max(.0, min(1.0, (($pointX - $ax) * $x + ($pointY - $ay) * $y) / $length));
+
+        return sqrt(($pointX - ($ax + $x * $ratio)) ** 2 + ($pointY - ($ay + $y * $ratio)) ** 2);
     }
 
     /**
@@ -306,6 +363,21 @@ final readonly class EvenRelaxation implements RelaxationInterface
     private function isFreeMove(int $vertex, Point2D $target, array $neighbours, array $coordinates, array $edges): bool
     {
         $origin = $coordinates[$vertex];
+        // Всё, что заметают вершина и её рёбра, лежит в прямоугольнике
+        // старого и нового места и соседей: рёбра вне его задеть нельзя.
+        $xs = [$origin->x, $target->x];
+        $ys = [$origin->y, $target->y];
+
+        foreach ($neighbours as $neighbour) {
+            $xs[] = $coordinates[$neighbour]->x;
+            $ys[] = $coordinates[$neighbour]->y;
+        }
+
+        [$minX, $maxX, $minY, $maxY] = [min($xs), max($xs), min($ys), max($ys)];
+        $edges = array_filter($edges, static fn (array $edge): bool => max($coordinates[$edge[0]]->x, $coordinates[$edge[1]]->x) >= $minX
+            && min($coordinates[$edge[0]]->x, $coordinates[$edge[1]]->x) <= $maxX
+            && max($coordinates[$edge[0]]->y, $coordinates[$edge[1]]->y) >= $minY
+            && min($coordinates[$edge[0]]->y, $coordinates[$edge[1]]->y) <= $maxY);
 
         // Сама вершина не переходит через чужое ребро — даже через ребро,
         // которое сходится с её собственным в соседе: иначе у соседа
