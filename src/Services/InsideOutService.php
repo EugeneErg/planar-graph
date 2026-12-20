@@ -347,15 +347,9 @@ final readonly class InsideOutService
 
             foreach ($keys as $key) {
                 [, $a, $b] = explode(':', $key);
-                $params = [];
-                $points = [];
-
-                for ($k = 0; $k <= self::UNWIND_SAMPLES; $k++) {
-                    $params[] = $k / self::UNWIND_SAMPLES;
-                    $points[] = $turnPoint(self::lerp($flat[(int) $a], $flat[(int) $b], $k / self::UNWIND_SAMPLES));
-                }
-
-                $chains[$key] = ['params' => $params, 'points' => $points];
+                $chains[$key] = self::getTurnedChain(
+                    static fn (float $share): Point2D => $turnPoint(self::lerp($flat[(int) $a], $flat[(int) $b], $share)),
+                );
             }
 
             $states[] = ['vertexes' => array_map($turnPoint, $flat), 'chains' => $chains];
@@ -385,6 +379,49 @@ final readonly class InsideOutService
             fn (InsideOutFrame $frame): InsideOutFrame => $this->scale($frame, $radius / 2),
             $this->schedule([[], $sphere]),
         );
+    }
+
+    /**
+     * Прямой отрезок рисунка, перенесённый поворотом, ломаной. Точки ставятся
+     * делением пополам, пока ломаная не ляжет на кривую: возле полюса
+     * поворот растягивает крошечный кусок отрезка на полкруга, и ломаная
+     * по равномерным долям срезала бы его хордой — ребро рисовалось
+     * с петлями.
+     *
+     * @param callable(float): Point2D $at
+     *
+     * @return array{params: list<float>, points: list<Point2D>}
+     */
+    private static function getTurnedChain(callable $at): array
+    {
+        $params = [0.0];
+        $points = [$at(0.0)];
+        $stack = [[1.0, $at(1.0), 0]];
+        $low = 0.0;
+
+        while ($stack !== []) {
+            [$high, $point, $depth] = $stack[count($stack) - 1];
+            $previous = $points[count($points) - 1];
+            $middle = ($low + $high) / 2;
+            $middlePoint = $at($middle);
+            $mid = self::lerp($previous, $point, 0.5);
+
+            if ($depth < self::MAX_DEPTH && (
+                $high - $low > 1 / self::UNWIND_SAMPLES
+                || hypot($middlePoint->x - $mid->x, $middlePoint->y - $mid->y) > self::PIECE / 20
+            )) {
+                $stack[] = [$middle, $middlePoint, $depth + 1];
+
+                continue;
+            }
+
+            array_pop($stack);
+            $params[] = $high;
+            $points[] = $point;
+            $low = $high;
+        }
+
+        return ['params' => $params, 'points' => $points];
     }
 
     /**

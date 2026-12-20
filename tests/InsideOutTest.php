@@ -193,6 +193,34 @@ final class InsideOutTest extends AbstractTestCase
     }
 
     /**
+     * Первый кадр — исходный рисунок как есть: рёбра прямые. Ребро, которое
+     * проходит возле полюса, поворот растягивает на полкруга, и ломаная по
+     * равномерным долям рисовала его с петлями.
+     */
+    public function testFirstFrameHasStraightEdges(): void
+    {
+        foreach ([[3, 16, 15, 12]] as $face) {
+            $frames = self::factory()->insideOutFrames()->connectionsToFrames(
+                self::loadGraph('Nested'),
+                new ZeroSlice(),
+                new OuterFace($face),
+            );
+
+            foreach ($frames[0]->edges as $key => $parts) {
+                $points = array_merge(...$parts);
+                $from = $points[0];
+                $to = $points[count($points) - 1];
+                $length = hypot($to->x - $from->x, $to->y - $from->y);
+
+                foreach ($points as $point) {
+                    $off = abs(($to->x - $from->x) * ($point->y - $from->y) - ($to->y - $from->y) * ($point->x - $from->x)) / $length;
+                    self::assertLessThan(0.01 * $length + 0.05, $off, sprintf('Ребро %s в первом кадре не прямое.', $key));
+                }
+            }
+        }
+    }
+
+    /**
      * На Nested поле 3-16-15-12 огибает висящее кольцо, и смесь давала
      * больше двухсот пересечений. Теперь после поворота все кадры плоские.
      */
