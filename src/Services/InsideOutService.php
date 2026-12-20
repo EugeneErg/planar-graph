@@ -99,6 +99,9 @@ final readonly class InsideOutService
     /** Сколько кадров превращения на сфере, кроме сгущения у проходов полюса. */
     private const int MORPH_MOMENTS = 60;
 
+    /** Точек на ребре А, пока на сфере отматывается доводка. */
+    private const int UNWIND_SAMPLES = 32;
+
     /** Насколько сдвигается по ребру точка прохода за шаг по времени. */
     private const float CROSS_MATCH = 0.15;
 
@@ -329,10 +332,36 @@ final readonly class InsideOutService
             return null;
         }
 
-        // Путь после поворота — переход и доводка — одной цепочкой состояний
-        // в координатах конца поворота.
-        $states = $morphed;
+        // Весь путь по сфере — отмотка доводки А, переход и доводка Б —
+        // одной цепочкой состояний в координатах конца поворота.
         $keys = array_keys($morphed[0]['chains']);
+        $states = [];
+
+        // Доводка А отматывается уже на сфере, а не отдельным шагом до
+        // поворота: иначе вершины дёргаются ещё до того, как сфера тронулась.
+        // На сфере рёбра А кривые: прямой отрезок рисунка, перенесённый
+        // поворотом.
+        foreach ($this->thin(array_reverse($before['polish']), array_values($edges)) as $layout) {
+            $flat = array_map($toPlane, $layout);
+            $chains = [];
+
+            foreach ($keys as $key) {
+                [, $a, $b] = explode(':', $key);
+                $params = [];
+                $points = [];
+
+                for ($k = 0; $k <= self::UNWIND_SAMPLES; $k++) {
+                    $params[] = $k / self::UNWIND_SAMPLES;
+                    $points[] = $turnPoint(self::lerp($flat[(int) $a], $flat[(int) $b], $k / self::UNWIND_SAMPLES));
+                }
+
+                $chains[$key] = ['params' => $params, 'points' => $points];
+            }
+
+            $states[] = ['vertexes' => array_map($turnPoint, $flat), 'chains' => $chains];
+        }
+
+        array_push($states, ...$morphed);
 
         foreach ($this->thin($after['polish'], array_values($edges), $after['frames'][count($after['frames']) - 1]) as $layout) {
             $points = array_map($toEnd, $layout);
@@ -350,17 +379,11 @@ final readonly class InsideOutService
         $path = self::getPath($states);
         $crossings = $this->getMovingCrossings($states, $path, $edges, $axis);
         $samples = $this->getSamples($crossings, $edges);
-        $unwind = [];
-
-        foreach ($this->thin(array_reverse($before['polish']), array_values($edges)) as $layout) {
-            $unwind[] = $this->getStraightFrame(array_map($toPlane, $layout), $edges, $samples);
-        }
-
         $sphere = $this->getSphereFrames($edges, $samples, $crossings, $states, $path, $axis);
 
         return array_map(
             fn (InsideOutFrame $frame): InsideOutFrame => $this->scale($frame, $radius / 2),
-            $this->schedule([$unwind, $sphere]),
+            $this->schedule([[], $sphere]),
         );
     }
 
@@ -964,26 +987,6 @@ final readonly class InsideOutService
     private static function orient(Point2D $a, Point2D $b, Point2D $c): float
     {
         return ($b->x - $a->x) * ($c->y - $a->y) - ($b->y - $a->y) * ($c->x - $a->x);
-    }
-
-    /**
-     * Кадр с прямыми рёбрами.
-     *
-     * @param array<int, Point2D> $points
-     * @param array<string, array{int, int}> $edges
-     * @param array<string, list<list<float>>> $samples
-     */
-    private function getStraightFrame(array $points, array $edges, array $samples): InsideOutFrame
-    {
-        $paths = [];
-
-        foreach ($edges as $key => [$a, $b]) {
-            foreach ($samples[$key] as $part) {
-                $paths[$key][] = array_map(static fn (float $share): Point2D => self::lerp($points[$a], $points[$b], $share), $part);
-            }
-        }
-
-        return new InsideOutFrame(0.0, $points, $paths);
     }
 
     /**
