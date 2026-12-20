@@ -5,9 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Graphs\Services;
 
 use EugeneErg\Graphs\Aggregates\Trace;
-use EugeneErg\Graphs\ValueObjects\Arc;
 use EugeneErg\Graphs\ValueObjects\Edge;
-use EugeneErg\Graphs\ValueObjects\GravityInterface;
 use EugeneErg\Graphs\ValueObjects\Point2D;
 use EugeneErg\Graphs\ValueObjects\StageKind;
 use EugeneErg\Graphs\ValueObjects\Topology;
@@ -15,8 +13,9 @@ use EugeneErg\Graphs\ValueObjects\Topology;
 /**
  * Начальная расстановка вершин плоской укладки.
  *
- * Внешняя грань ложится на окружность, внутренние вершины подвешиваются
- * на дуги Безье, затем выпрямляются барицентрической укладкой Татта.
+ * Внешняя грань ложится на окружность, порядок дуг пишется в журнал (по
+ * нему собирается рассказ), а места внутренних вершин даёт барицентрическая
+ * укладка Татта.
  * Такая раскладка планарна, но неровна; разводит её расслабление
  * (`RelaxationInterface`), которое здесь не живёт.
  */
@@ -48,16 +47,19 @@ final readonly class CoordinateService
             [array_keys($result), [...$topology->outerEdge->vertexes, ...array_slice($topology->outerEdge->vertexes, 0, 1)]],
         );
 
+        // Внутренние вершины — пока в середине круга: где им стоять, решает
+        // Татт, а ему начальное место не нужно. Раньше они вешались на
+        // кривые Безье вдоль дуг, но вложенные дуги ложились всё более
+        // узкими полосками, и в тесных местах полоска выходила за свою
+        // область — с пересечениями, которые Татт уже не видел.
+        $middle = $center ?? new Point2D();
+
         foreach ($topology->arcs as $number => $arc) {
-            $indexes = $this->getIndexes($arc);
-            $begin = $result[$arc->firstVertex()];
-            $end = $result[$arc->lastVertex()];
-            $gravityCenter = $this->getGravityCenter($arc->gravity, $result);
             $added = [];
 
-            foreach ($indexes as $vertex => $index) {
+            foreach (array_merge(...$arc->vertexes) as $vertex) {
                 if (! isset($result[$vertex])) {
-                    $result[$vertex] = $this->bezierPoint($begin, $gravityCenter, $end, $index);
+                    $result[$vertex] = $middle;
                     $added[] = $vertex;
                 }
             }
@@ -279,62 +281,5 @@ final readonly class CoordinateService
         }
 
         return $result;
-    }
-
-    /** @return array<int, float> вершина => положение на дуге от 0 до 1 */
-    public function getIndexes(Arc $arc): array
-    {
-        $result = [];
-        $count = count($arc->vertexes);
-
-        foreach ($arc->vertexes as $num1 => $vertexes) {
-            $total = count($vertexes) * $count;
-            $prevCount = $num1 * count($vertexes);
-            $num2 = -1;
-
-            foreach ($vertexes as $vertex) {
-                $num2++;
-                // Единственная точка дуги не с чем распределять — ставим её посередине.
-                $result[$vertex] = $total > 1 ? (float) ($num2 + $prevCount) / ($total - 1) : 0.5;
-            }
-        }
-
-        return $result;
-    }
-
-    /**
-     * @param array<int, Point2D> $coordinates
-     */
-    private function getGravityCenter(GravityInterface $gravity, array $coordinates): Point2D
-    {
-        $points = $gravity->getItems();
-        $x = 0;
-        $y = 0;
-
-        /** @var int|GravityInterface $point */
-        foreach ($points as $point) {
-            $coordinate = $point instanceof GravityInterface
-                ? $this->getGravityCenter($point, $coordinates)
-                : $coordinates[$point];
-            $x += $coordinate->x;
-            $y += $coordinate->y;
-        }
-
-        return new Point2D(
-            $x / count($points),
-            $y / count($points)
-        );
-    }
-
-    private function bezierPoint(Point2D $begin, Point2D $center, Point2D $end, float $index): Point2D
-    {
-        $index1 = pow(1 - $index, 2);
-        $index2 = 2 * $index * (1 - $index);
-        $index3 = pow($index, 2);
-
-        return new Point2D(
-            $index1 * $begin->x + $index2 * $center->x + $index3 * $end->x,
-            $index1 * $begin->y + $index2 * $center->y + $index3 * $end->y,
-        );
     }
 }
