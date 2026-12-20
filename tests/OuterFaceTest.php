@@ -79,6 +79,24 @@ final class OuterFaceTest extends AbstractTestCase
     }
 
     /**
+     * Поле вокруг куска, висящего на точке сочленения: у Nested кольцо
+     * 12-13-14-15-16 висит на вершине 3. В склеенном графе связка 2-14
+     * режет это поле на две грани, ни одна с ним не совпадает, и раньше
+     * такое поле отвергалось как «не грань». Связка невидима, поэтому
+     * снаружи может встать любая из двух: рисунок за ней открыт.
+     */
+    public function testFaceAroundHangingPieceCanBeOutside(): void
+    {
+        $connections = self::loadGraph('Nested');
+        $face = [2, 7, 3, 12, 13, 14, 15, 16, 3];
+        $layout = $this->getPlanarService()
+            ->connectionsToCoordinates($connections, new SliceAggregate(new ZeroSlice()), outerFace: new OuterFace($face));
+
+        self::assertCount(30, $layout);
+        self::assertSame(0, self::countCrossings($connections, $layout));
+    }
+
+    /**
      * Поле в одном несвязном куске не трогает соседний кусок.
      */
     public function testFaceInOneComponentLeavesOtherAlone(): void

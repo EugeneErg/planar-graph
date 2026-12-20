@@ -228,7 +228,7 @@ readonly class PlanarService
 
         $outerKey = $outerFace === null
             ? $sliceAggregate->getKey($faces)
-            : $this->getOuterFaceKey($outerFace, $faces);
+            : $this->getOuterFaceKey($outerFace, $faces, $subGraph);
 
         if ($outerKey === null) {
             return null;
@@ -288,16 +288,64 @@ readonly class PlanarService
      * Грань, совпадающая с полем пользователя. Если такой нет, сообщение
      * перечисляет грани, которые есть: из них и можно выбирать.
      *
+     * Поле пользователя — поле исходного графа, а грани здесь — склеенного:
+     * склейка (`VertexService::mergeTree`) связывает ветви новыми рёбрами,
+     * и поле вокруг куска, висящего на точке сочленения, разрезано связкой
+     * на несколько граней. Связки в рисунок не попадают, поэтому любая из
+     * этих граней снаружи и даёт поле пользователя снаружи: за невидимой
+     * связкой рисунок открыт. Берётся та, где у поля больше настоящих рёбер.
+     * Своя она полю, если все её настоящие рёбра идут по обходу поля и в одну
+     * сторону: соседняя грань проходит общее ребро в обратную.
+     *
      * @param Edge[] $faces
      *
      * @throws IncompatibleConstraintException
      */
-    private function getOuterFaceKey(OuterFace $outerFace, array $faces): int|string
+    private function getOuterFaceKey(OuterFace $outerFace, array $faces, Graph $graph): int|string
     {
         foreach ($faces as $key => $face) {
             if ($outerFace->matches($face)) {
                 return $key;
             }
+        }
+
+        $walk = $outerFace->vertexes;
+        $steps = [];
+
+        foreach ($walk as $index => $vertex) {
+            $steps[$vertex.':'.$walk[($index + 1) % count($walk)]] = true;
+        }
+
+        $best = null;
+        $bestCount = 0;
+
+        foreach ($faces as $key => $face) {
+            $count = 0;
+            $directions = [];
+            $vertexes = array_values($face->vertexes);
+
+            foreach ($vertexes as $index => $vertex) {
+                $next = $vertexes[($index + 1) % count($vertexes)];
+
+                if ($vertex === $next || ! $graph->hasValue($vertex, $next)) {
+                    continue;
+                }
+
+                $count++;
+                $directions[match (true) {
+                    isset($steps[$vertex.':'.$next]) => 'forward',
+                    isset($steps[$next.':'.$vertex]) => 'backward',
+                    default => 'foreign',
+                }] = true;
+            }
+
+            if ($count > $bestCount && count($directions) === 1 && ! isset($directions['foreign'])) {
+                [$best, $bestCount] = [$key, $count];
+            }
+        }
+
+        if ($best !== null) {
+            return $best;
         }
 
         throw new IncompatibleConstraintException(sprintf(
