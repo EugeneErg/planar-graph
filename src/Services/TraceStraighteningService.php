@@ -36,10 +36,14 @@ final readonly class TraceStraighteningService
     /** Наименьший просвет между выходами: шаг сетки, по которой разложен рисунок. */
     private const float GAP = 1.0;
 
-    public function straighten(LayeredDrawing $drawing): LayeredDrawing
+    /**
+     * @param int $from с какого слоя спрямлять: первый обычно не трогают,
+     *     изломов в нём и так наименьшее число
+     */
+    public function straighten(LayeredDrawing $drawing, int $from = 1): LayeredDrawing
     {
         $layers = $drawing->layers;
-        $upper = array_keys(array_slice($layers, 1, null, true));
+        $upper = array_keys(array_slice($layers, $from, null, true));
 
         foreach ($upper as $index) {
             $layers[$index] = array_map($this->simplify(...), $layers[$index]);

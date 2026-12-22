@@ -11,7 +11,10 @@ use EugeneErg\Graphs\ValueObjects\Orthogonal\LayerRouting;
 use EugeneErg\Graphs\ValueObjects\Point2D;
 use EugeneErg\Graphs\ValueObjects\SeededSlice;
 use EugeneErg\Graphs\ValueObjects\ZeroSlice;
+use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Random\Engine\Mt19937;
+use Random\Randomizer;
 
 /**
  * Рисунок по слоям, как плата. В каждом слое дорожки не касаются друг
@@ -117,6 +120,152 @@ final class LayeredLayoutServiceTest extends AbstractTestCase
         self::assertLessThan(600, $length);
     }
 
+    /**
+     * Места заданы: площадки стоят в том же порядке по обеим осям, вершины
+     * с одной координатой — на одной линии, а дорожки верны в каждом слое,
+     * и в первом тоже.
+     *
+     * @param array<int, array<int, true>> $graph
+     * @param array<int, Point2D> $places
+     */
+    #[DataProvider('getPlaced')]
+    public function testGivenPlacesKeepTheirOrder(array $graph, array $places, LayerRouting $routing): void
+    {
+        $drawing = self::factory()->layered()->connectionsToDrawing($graph, new SliceAggregate(new ZeroSlice()), $routing, places: $places);
+        $layers = count(self::factory()->layers()->split($graph));
+
+        if ($routing === LayerRouting::Exact) {
+            self::assertCount($layers, $drawing->layers);
+        } else {
+            self::assertGreaterThanOrEqual($layers, count($drawing->layers));
+        }
+
+        self::assertValid($graph, $drawing, 0);
+        self::assertEqualsCanonicalizing(array_keys($graph), array_keys($drawing->vertexes));
+
+        foreach ($places as $a => $first) {
+            foreach ($places as $b => $second) {
+                foreach (['x', 'y'] as $axis) {
+                    // Почти равные координаты могут слиться в одну линию,
+                    // но поменяться местами — нет.
+                    if ($first->{$axis} <= $second->{$axis}) {
+                        self::assertLessThanOrEqual($drawing->vertexes[$b]->{$axis}, $drawing->vertexes[$a]->{$axis});
+                    }
+                }
+
+                if ($a !== $b) {
+                    self::assertFalse(
+                        self::touches(...$drawing->pads[$a], ...$drawing->pads[$b]),
+                        sprintf('Площадки %d и %d касаются.', $a, $b),
+                    );
+                }
+            }
+        }
+    }
+
+    /**
+     * @return iterable<string, array{array<int, array<int, true>>, array<int, Point2D>, LayerRouting}>
+     */
+    public static function getPlaced(): iterable
+    {
+        foreach (LayerRouting::cases() as $routing) {
+            foreach ([4, 6, 8] as $size) {
+                yield sprintf('K%d сеткой, %s', $size, $routing->name) => [self::complete($size), self::getRows(range(0, $size - 1)), $routing];
+            }
+
+            for ($seed = 1; $seed <= 12; $seed++) {
+                $graphs = new RandomGraphs($seed);
+                $graph = ($seed % 2 === 0 ? $graphs->nonPlanar() : $graphs->planar())[1];
+
+                if (count($graph) <= 14) {
+                    yield sprintf('seed %d, %s', $seed, $routing->name) => [$graph, self::getScattered(array_keys($graph), $seed), $routing];
+                }
+            }
+        }
+
+        yield 'одна вершина' => [[5 => []], [5 => new Point2D(3.5, -2)], LayerRouting::Exact];
+        yield 'без рёбер' => [[1 => [], 2 => []], [1 => new Point2D(0, 0), 2 => new Point2D(0.1, 0)], LayerRouting::Exact];
+    }
+
+    /**
+     * Места, на которых граф уже нарисован без пересечений, почти не
+     * заставляют дорожки делать крюки.
+     */
+    public function testGoodPlacesGiveShortTraces(): void
+    {
+        $graph = self::getBig1();
+        $places = self::factory()->create()->connectionsToCoordinates($graph, new SliceAggregate(new ZeroSlice()));
+        $drawing = self::factory()->layered()->connectionsToDrawing($graph, new SliceAggregate(new ZeroSlice()), places: $places);
+        $length = 0.0;
+        $straight = 0.0;
+
+        foreach ($drawing->layers[0] as $key => $points) {
+            [$a, $b] = array_map(intval(...), explode('-', $key));
+            $straight += abs($drawing->vertexes[$a]->x - $drawing->vertexes[$b]->x) + abs($drawing->vertexes[$a]->y - $drawing->vertexes[$b]->y);
+
+            for ($i = 1; $i < count($points); $i++) {
+                $length += abs($points[$i]->x - $points[$i - 1]->x) + abs($points[$i]->y - $points[$i - 1]->y);
+            }
+        }
+
+        self::assertCount(1, $drawing->layers);
+        self::assertLessThan($straight, $length);
+    }
+
+    /**
+     * @param array<int, Point2D> $places
+     */
+    #[DataProvider('getWrongPlaces')]
+    public function testWrongPlacesAreRejected(array $places, string $message): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage($message);
+        self::factory()->layered()->connectionsToDrawing([0 => [1 => true], 1 => [0 => true]], new SliceAggregate(new ZeroSlice()), places: $places);
+    }
+
+    /**
+     * @return iterable<string, array{array<int, Point2D>, string}>
+     */
+    public static function getWrongPlaces(): iterable
+    {
+        yield 'не всем' => [[0 => new Point2D()], 'Места нужны всем'];
+        yield 'лишняя' => [self::getRows([0, 1, 2]), 'Места нужны всем'];
+        yield 'одно на двоих' => [[0 => new Point2D(1, 1), 1 => new Point2D(1, 1)], 'на одном месте'];
+    }
+
+    /**
+     * @param int[] $vertexes
+     *
+     * @return array<int, Point2D>
+     */
+    private static function getRows(array $vertexes): array
+    {
+        $result = [];
+
+        foreach (array_values($vertexes) as $number => $vertex) {
+            $result[$vertex] = new Point2D(10 * ($number % 3), 10 * intdiv($number, 3));
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param int[] $vertexes
+     *
+     * @return array<int, Point2D>
+     */
+    private static function getScattered(array $vertexes, int $seed): array
+    {
+        $random = new Randomizer(new Mt19937($seed));
+        $result = [];
+
+        foreach ($vertexes as $vertex) {
+            $result[$vertex] = new Point2D($random->getInt(-500, 500) / 7, $random->getInt(-500, 500) / 7);
+        }
+
+        return $result;
+    }
+
     public function testSvgIsWellFormed(): void
     {
         $svg = self::factory()->layered()->connectionsToSvg(self::complete(6), new SliceAggregate(new ZeroSlice()));
@@ -172,8 +321,9 @@ final class LayeredLayoutServiceTest extends AbstractTestCase
 
     /**
      * @param array<int, array<int, true>> $graph
+     * @param int $from с какого слоя проверять дорожки
      */
-    private static function assertValid(array $graph, LayeredDrawing $drawing): void
+    private static function assertValid(array $graph, LayeredDrawing $drawing, int $from = 1): void
     {
         $seen = [];
 
@@ -185,7 +335,7 @@ final class LayeredLayoutServiceTest extends AbstractTestCase
                 self::assertArrayHasKey($b, $graph[$a], sprintf('Ребра %s нет в графе.', $key));
             }
 
-            if ($number === 0) {
+            if ($number < $from) {
                 // Первый слой — ортогональный рисунок, его проверяет свой тест.
                 continue;
             }
