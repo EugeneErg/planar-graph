@@ -166,8 +166,10 @@ final class PlanarServiceFactory
 
     /**
      * Рисунок жгутом: рёбра — провода в общих трассах.
+     *
+     * @param float $tolerance см. `relaxation()`
      */
-    public function harness(): HarnessLayoutService
+    public function harness(float $tolerance = 0.001): HarnessLayoutService
     {
         return new HarnessLayoutService(
             $this->create(),
@@ -175,7 +177,7 @@ final class PlanarServiceFactory
             new FrameService(),
             new EmbeddingService(),
             $this->coordinate(),
-            new TutteWeightsRelaxation($this->geometry(), $this->motion()),
+            new TutteWeightsRelaxation($this->geometry(), $this->motion(), tolerance: $tolerance),
             new HarnessGeometryService($this->geometry()),
             new HarnessSvgService(),
         );
@@ -233,13 +235,18 @@ final class PlanarServiceFactory
      * просветов. Без доводки (`$polish = false`) — в два-три раза быстрее,
      * но изредка чуть хуже. Другое подставляется в `PlanarService` через
      * `RelaxationInterface`.
+     *
+     * @param float $accuracy точность доводки
+     * @param float $tolerance когда заканчивать подбор весов: если рисунок
+     *     почти перестал улучшаться. Больше — быстрее и грубее, 0 — до упора
      */
-    public function relaxation(float $accuracy = 0.01, bool $polish = true): RelaxationInterface
+    public function relaxation(float $accuracy = 0.01, bool $polish = true, float $tolerance = 0.001): RelaxationInterface
     {
         return new TutteWeightsRelaxation(
             $this->geometry(),
             $this->motion(),
             $polish ? $this->evenRelaxation($accuracy) : null,
+            tolerance: $tolerance,
         );
     }
 

@@ -191,6 +191,10 @@ $drawing = $factory->harness()->connectionsToDrawing($connections, new SliceAggr
 и `$drawing->wire` — эти длины. Провода не пересекаются и не проходят через
 чужие вершины. Граф должен быть плоским, иначе — `NotPlanarGraphException`.
 
+Сколько искать лучшие места, задаёт `$factory->harness(tolerance: 0.001)`:
+больше — быстрее и грубее, 0 — до упора. То же у обычного рисунка:
+`$factory->create($factory->relaxation(tolerance: 0.01))`.
+
 Срез (`SliceInterface`) выбирает, какая из возможных укладок строится:
 `ZeroSlice` берёт первый вариант на каждой развилке, `RandomSlice` — случайный,
 `ConstSlice` повторяет ранее найденный путь. Так перебираются разные укладки

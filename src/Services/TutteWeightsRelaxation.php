@@ -35,15 +35,23 @@ final readonly class TutteWeightsRelaxation implements RelaxationInterface
     /** Сколько прошлых шагов помнит L-BFGS. */
     private const int MEMORY = 7;
 
+    /** За сколько последних шагов судить, стоит ли искать дальше. */
+    private const int WINDOW = 10;
+
     /** Сколько раз самое большее делится переход между кадрами, пока он не станет плоским. */
     private const int SPLITS = 6;
 
+    /**
+     * @param float $tolerance когда остановиться: если за последние шаги
+     *     рисунок стал лучше меньше чем на эту долю. 0 — искать до упора
+     */
     public function __construct(
         private GeometryService $geometry,
         private MotionService $motion,
         private ?RelaxationInterface $polish = null,
         private int $iterations = 300,
         private float $power = 8.0,
+        private float $tolerance = 0.001,
     ) {
     }
 
@@ -170,6 +178,7 @@ final readonly class TutteWeightsRelaxation implements RelaxationInterface
     private function descend(array $model, array $parameters, array $state): Generator
     {
         $history = [];
+        $values = [];
 
         for ($iteration = 0; $iteration < $this->iterations; $iteration++) {
             $direction = $this->getDirection($state['gradient'], $history);
@@ -209,10 +218,12 @@ final readonly class TutteWeightsRelaxation implements RelaxationInterface
                 $history = array_slice($history, -self::MEMORY);
             }
 
-            $improvement = $state['value'] - $next['value'];
             [$parameters, $state] = [$nextParameters, $next];
+            $values[] = $state['value'];
 
-            if ($improvement < 1e-7) {
+            // Один шаг бывает мелким и посреди спуска, поэтому смотрим
+            // на несколько сразу. Значение — логарифм, и порог — это доля.
+            if ($iteration >= self::WINDOW && $values[$iteration - self::WINDOW] - $state['value'] < $this->tolerance) {
                 break;
             }
         }
@@ -718,118 +729,158 @@ final readonly class TutteWeightsRelaxation implements RelaxationInterface
      */
     private function getObjective(array $model, array $x, array $y, array $ox, array $oy): array
     {
-        // Точки по номеру вершины: [x, y, свободная?, номер].
-        $points = [];
+        // Места по номеру вершины. Это самое частое место расчёта, поэтому
+        // тут одни числа: массив на каждое расстояние стоил дороже самого
+        // расстояния.
+        $px = [];
+        $py = [];
 
         foreach ($model['free'] as $position => $vertex) {
             if ($vertex >= 0) {
-                $points[$vertex] = [$x[$position], $y[$position], true, $position];
+                $px[$vertex] = $x[$position];
+                $py[$vertex] = $y[$position];
             }
         }
 
         foreach ($model['outer'] as $position => $vertex) {
-            $points[$vertex] = [$ox[$position], $oy[$position], false, $position];
+            $px[$vertex] = $ox[$position];
+            $py[$vertex] = $oy[$position];
         }
 
-        $vertexes = $model['wires'] === [] ? array_keys($points) : $model['measured'];
+        $vertexes = $model['wires'] === [] ? array_keys($px) : $model['measured'];
+        $lines = $model['wires'] === [] ? $model['lines'] : $model['wires'];
         $count = count($vertexes);
-        // Расстояния и их производные: d, [вершина, dx, dy]...
-        $terms = [];
-        $minimum = INF;
+        $pullX = array_fill_keys(array_keys($px), .0);
+        $pullY = $pullX;
+        // Квадраты расстояний: сначала между вершинами, потом от вершины до
+        // чужого ребра, вместе с местом ближайшей точки на ребре.
+        $squares = [];
+        $ratios = [];
 
         for ($i = 0; $i < $count; $i++) {
-            [$ax, $ay] = $points[$vertexes[$i]];
+            $ax = $px[$vertexes[$i]];
+            $ay = $py[$vertexes[$i]];
 
             for ($j = $i + 1; $j < $count; $j++) {
-                [$bx, $by] = $points[$vertexes[$j]];
-                $dx = $ax - $bx;
-                $dy = $ay - $by;
-                $distance = max(sqrt($dx * $dx + $dy * $dy), 1e-12);
-                $minimum = min($minimum, $distance);
-                $terms[] = [$distance, [[$vertexes[$i], $dx / $distance, $dy / $distance], [$vertexes[$j], -$dx / $distance, -$dy / $distance]]];
+                $dx = $ax - $px[$vertexes[$j]];
+                $dy = $ay - $py[$vertexes[$j]];
+                $squares[] = $dx * $dx + $dy * $dy;
             }
         }
 
-        foreach ($model['wires'] === [] ? $model['lines'] : $model['wires'] as [$u, $v]) {
-            [$ux, $uy] = $points[$u];
-            [$vx, $vy] = $points[$v];
-            $ex = $vx - $ux;
-            $ey = $vy - $uy;
-            $length = $ex * $ex + $ey * $ey;
+        foreach ($lines as [$u, $v]) {
+            $ux = $px[$u];
+            $uy = $py[$u];
+            $ex = $px[$v] - $ux;
+            $ey = $py[$v] - $uy;
+            $length = max($ex * $ex + $ey * $ey, 1e-18);
 
             foreach ($vertexes as $w) {
                 if ($w === $u || $w === $v) {
                     continue;
                 }
 
-                [$px, $py] = $points[$w];
-                $ratio = $length < 1e-18 ? .0 : (($px - $ux) * $ex + ($py - $uy) * $ey) / $length;
-                $ratio = max(.0, min(1.0, $ratio));
-                $dx = $px - ($ux + $ratio * $ex);
-                $dy = $py - ($uy + $ratio * $ey);
-                $distance = max(sqrt($dx * $dx + $dy * $dy), 1e-12);
-                $minimum = min($minimum, $distance);
-                $gx = $dx / $distance;
-                $gy = $dy / $distance;
-                $terms[] = [$distance, [[$w, $gx, $gy], [$u, -(1 - $ratio) * $gx, -(1 - $ratio) * $gy], [$v, -$ratio * $gx, -$ratio * $gy]]];
+                $dx = $px[$w] - $ux;
+                $dy = $py[$w] - $uy;
+                $ratio = ($dx * $ex + $dy * $ey) / $length;
+                $ratio = $ratio < .0 ? .0 : ($ratio > 1.0 ? 1.0 : $ratio);
+                $dx -= $ratio * $ex;
+                $dy -= $ratio * $ey;
+                $ratios[] = $ratio;
+                $squares[] = $dx * $dx + $dy * $dy;
             }
         }
 
+        $minimum = max(min([INF, ...$squares]), 1e-24);
+        $half = $this->power / 2;
         $sum = .0;
+        $shares = [];
 
-        foreach ($terms as $number => [$distance]) {
-            $terms[$number][2] = ($minimum / $distance) ** $this->power;
-            $sum += $terms[$number][2];
+        foreach ($squares as $square) {
+            $sum += $shares[] = ($minimum / max($square, 1e-24)) ** $half;
         }
 
-        $value = -log($minimum) + log($sum) / $this->power;
-        $gradientX = array_fill(0, count($x), .0);
-        $gradientY = $gradientX;
-        $outerX = array_fill(0, count($ox), .0);
-        $outerY = $outerX;
+        $value = -log($minimum) / 2 + log($sum) / $this->power;
+        $number = 0;
 
-        // Тяга вершин: [вершина, dx, dy].
-        $pulls = [];
+        // Второй проход — тяга: у каждой пары производная её расстояния.
+        for ($i = 0; $i < $count; $i++) {
+            $a = $vertexes[$i];
 
-        foreach ($terms as [$distance, $parts, $share]) {
-            $coefficient = -$share / $sum / $distance;
+            for ($j = $i + 1; $j < $count; $j++, $number++) {
+                $b = $vertexes[$j];
+                $coefficient = -$shares[$number] / ($sum * max($squares[$number], 1e-24));
+                $gx = $coefficient * ($px[$a] - $px[$b]);
+                $gy = $coefficient * ($py[$a] - $py[$b]);
+                $pullX[$a] += $gx;
+                $pullY[$a] += $gy;
+                $pullX[$b] -= $gx;
+                $pullY[$b] -= $gy;
+            }
+        }
 
-            foreach ($parts as [$vertex, $gx, $gy]) {
-                $pulls[] = [$vertex, $coefficient * $gx, $coefficient * $gy];
+        $offset = $number;
+
+        foreach ($lines as [$u, $v]) {
+            $ux = $px[$u];
+            $uy = $py[$u];
+            $ex = $px[$v] - $ux;
+            $ey = $py[$v] - $uy;
+
+            foreach ($vertexes as $w) {
+                if ($w === $u || $w === $v) {
+                    continue;
+                }
+
+                $ratio = $ratios[$number - $offset];
+                $coefficient = -$shares[$number] / ($sum * max($squares[$number], 1e-24));
+                $number++;
+                $gx = $coefficient * ($px[$w] - $ux - $ratio * $ex);
+                $gy = $coefficient * ($py[$w] - $uy - $ratio * $ey);
+                $pullX[$w] += $gx;
+                $pullY[$w] += $gy;
+                $pullX[$u] -= (1 - $ratio) * $gx;
+                $pullY[$u] -= (1 - $ratio) * $gy;
+                $pullX[$v] -= $ratio * $gx;
+                $pullY[$v] -= $ratio * $gy;
             }
         }
 
         // Длина проводки, измеренная в просветах: логарифмы складываются.
         if ($model['wires'] !== []) {
             $total = .0;
-            $parts = [];
 
             foreach ($model['wires'] as [$u, $v, $weight]) {
-                $dx = $points[$u][0] - $points[$v][0];
-                $dy = $points[$u][1] - $points[$v][1];
-                $length = max(sqrt($dx * $dx + $dy * $dy), 1e-12);
-                $total += $weight * $length;
-                $parts[] = [$u, $weight * $dx / $length, $weight * $dy / $length];
-                $parts[] = [$v, -$weight * $dx / $length, -$weight * $dy / $length];
+                $total += $weight * max(hypot($px[$u] - $px[$v], $py[$u] - $py[$v]), 1e-12);
             }
 
             $value += log($total);
 
-            foreach ($parts as [$vertex, $gx, $gy]) {
-                $pulls[] = [$vertex, $gx / $total, $gy / $total];
+            foreach ($model['wires'] as [$u, $v, $weight]) {
+                $dx = $px[$u] - $px[$v];
+                $dy = $py[$u] - $py[$v];
+                $coefficient = $weight / ($total * max(hypot($dx, $dy), 1e-12));
+                $pullX[$u] += $coefficient * $dx;
+                $pullY[$u] += $coefficient * $dy;
+                $pullX[$v] -= $coefficient * $dx;
+                $pullY[$v] -= $coefficient * $dy;
             }
         }
 
-        foreach ($pulls as [$vertex, $gx, $gy]) {
-            [, , $isFree, $position] = $points[$vertex];
+        $gradientX = [];
+        $gradientY = [];
+        $outerX = [];
+        $outerY = [];
 
-            if ($isFree) {
-                $gradientX[$position] += $gx;
-                $gradientY[$position] += $gy;
-            } else {
-                $outerX[$position] += $gx;
-                $outerY[$position] += $gy;
-            }
+        foreach ($model['free'] as $vertex) {
+            // Звёзды невидимы, их ничто не тянет.
+            $gradientX[] = $pullX[$vertex] ?? .0;
+            $gradientY[] = $pullY[$vertex] ?? .0;
+        }
+
+        foreach ($model['outer'] as $vertex) {
+            $outerX[] = $pullX[$vertex];
+            $outerY[] = $pullY[$vertex];
         }
 
         return [$value, $gradientX, $gradientY, $outerX, $outerY];
