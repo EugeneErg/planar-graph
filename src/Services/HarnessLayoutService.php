@@ -28,6 +28,8 @@ use InvalidArgumentException;
  * подбором весов. Координат исходного графа здесь нет: прямым рёбрам и
  * жгуту нужны разные места. Потом по каркасу раскладываются провода
  * (`HarnessGeometryService`). Несвязные куски ставятся в ряд.
+ *
+ * Если вершины уже стоят, каркас ищется между ними (`HarnessPlaceService`).
  */
 final readonly class HarnessLayoutService
 {
@@ -37,6 +39,7 @@ final readonly class HarnessLayoutService
         private PlanarService $planar,
         private CrossingService $crossing,
         private HarnessTopologyService $topology,
+        private HarnessPlaceService $place,
         private FrameService $frame,
         private EmbeddingService $embedding,
         private CoordinateService $coordinate,
@@ -54,6 +57,10 @@ final readonly class HarnessLayoutService
      * @param bool $insulated провода в изоляции: им можно пересекаться,
      *     и граф может быть непланарным. Плоский граф от этого не меняется.
      *     С заданным внешним полем граф всё равно должен быть плоским
+     * @param array<int, Point2D>|null $places места всех вершин, ось y вниз.
+     *     Рисунок выходит в другом масштабе, но вершины стоят так же.
+     *     Без пересечений при заданных местах не обойтись, поэтому только
+     *     вместе с `$insulated`
      *
      * @throws IncompatibleConstraintException
      * @throws NotPlanarGraphException
@@ -67,9 +74,18 @@ final readonly class HarnessLayoutService
         float $force = 0.8,
         ?OuterFace $outerFace = null,
         bool $insulated = false,
+        ?array $places = null,
     ): HarnessDrawing {
         if (! ($force >= 0 && $force <= 1)) {
             throw new InvalidArgumentException(sprintf('Сила стягивания — от 0 до 1, а не %s.', $force));
+        }
+
+        if ($places !== null) {
+            if (! $insulated || $outerFace !== null) {
+                throw new InvalidArgumentException('Места вершин задаются только проводам в изоляции (insulated: true) и без внешнего поля.');
+            }
+
+            return $this->drawAt($connections, $places, $force);
         }
 
         $drawings = [];
@@ -94,6 +110,7 @@ final readonly class HarnessLayoutService
 
     /**
      * @param array<int, array<int, true>> $connections
+     * @param array<int, Point2D>|null $places
      *
      * @throws IncompatibleConstraintException
      * @throws NotPlanarGraphException
@@ -107,8 +124,30 @@ final readonly class HarnessLayoutService
         float $force = 0.8,
         ?OuterFace $outerFace = null,
         bool $insulated = false,
+        ?array $places = null,
     ): string {
-        return $this->svg->render($this->connectionsToDrawing($connections, $slice, $force, $outerFace, $insulated));
+        return $this->svg->render($this->connectionsToDrawing($connections, $slice, $force, $outerFace, $insulated, $places));
+    }
+
+    /**
+     * Все куски графа — одной проводкой: места у них общие.
+     *
+     * @param array<int, array<int, true>> $connections
+     * @param array<int, Point2D> $places
+     */
+    private function drawAt(array $connections, array $places, float $force): HarnessDrawing
+    {
+        if (array_diff_key($connections, $places) !== [] || array_diff_key($places, $connections) !== []) {
+            throw new InvalidArgumentException('Места нужны всем вершинам графа и только им.');
+        }
+
+        if (count(array_unique(array_map(static fn (Point2D $place): string => $place->x.':'.$place->y, $places))) < count($places)) {
+            throw new InvalidArgumentException('Две вершины стоят на одном месте.');
+        }
+
+        ksort($places);
+
+        return $this->join([$this->geometry->draw(...$this->place->create($connections, $places, $force))]);
     }
 
     private function drawComponent(Crossed $crossed, float $force): HarnessDrawing

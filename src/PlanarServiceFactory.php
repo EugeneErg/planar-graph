@@ -25,6 +25,7 @@ use EugeneErg\Graphs\Services\GeometryService;
 use EugeneErg\Graphs\Services\GraphService;
 use EugeneErg\Graphs\Services\HarnessGeometryService;
 use EugeneErg\Graphs\Services\HarnessLayoutService;
+use EugeneErg\Graphs\Services\HarnessPlaceService;
 use EugeneErg\Graphs\Services\HarnessSvgService;
 use EugeneErg\Graphs\Services\HarnessTopologyService;
 use EugeneErg\Graphs\Services\IntersectionService;
@@ -51,6 +52,7 @@ use EugeneErg\Graphs\Services\SvgService;
 use EugeneErg\Graphs\Services\TopologicalRoutingService;
 use EugeneErg\Graphs\Services\TraceStraighteningService;
 use EugeneErg\Graphs\Services\TreeService;
+use EugeneErg\Graphs\Services\TriangulationService;
 use EugeneErg\Graphs\Services\TutteBaseService;
 use EugeneErg\Graphs\Services\TutteWeightsRelaxation;
 use EugeneErg\Graphs\Services\VertexService;
@@ -179,12 +181,24 @@ final class PlanarServiceFactory
             $this->create(),
             new CrossingService($this->layers(), $this->create(), new EmbeddingService()),
             new HarnessTopologyService(),
+            $this->harnessPlace(),
             new FrameService(),
             new EmbeddingService(),
             $this->coordinate(),
             new TutteWeightsRelaxation($this->geometry(), $this->motion(), $this->tutteBase(), tolerance: $tolerance),
             new HarnessGeometryService($this->geometry(), new WireOrderService()),
             new HarnessSvgService(),
+        );
+    }
+
+    private function harnessPlace(): HarnessPlaceService
+    {
+        return new HarnessPlaceService(
+            new TriangulationService(),
+            new MinimizerService(),
+            $this->motion(),
+            $this->geometry(),
+            new HarnessGeometryService($this->geometry(), new WireOrderService()),
         );
     }
 

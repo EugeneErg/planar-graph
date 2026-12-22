@@ -8,7 +8,6 @@ use EugeneErg\Graphs\ValueObjects\Embedding;
 use EugeneErg\Graphs\ValueObjects\Harness\Crossed;
 use EugeneErg\Graphs\ValueObjects\Harness\Harness;
 use LogicException;
-use SplPriorityQueue;
 
 /**
  * Каркас жгута, который ещё выбирают: какие поля захлопнуты и к какой
@@ -39,9 +38,6 @@ final class HarnessDraft
 {
     /** Цена провода, который проходит один узел дважды: такой каркас не нарисовать. */
     private const float LOOP = 1e6;
-
-    /** Наименьшая цена длины провода при выборе дороги. */
-    private const float DETOUR = 0.02;
 
     /** @var array<int, array<int, int>> полуребро => грань слева */
     private array $left = [];
@@ -191,126 +187,30 @@ final class HarnessDraft
      */
     public function thin(): void
     {
-        do {
-            $better = false;
-            $trunks = $this->used;
-            // Тонкие раньше: их проводов хватает места у соседей.
-            asort($trunks);
-
-            foreach (array_keys($trunks) as $trunk) {
-                if (! isset($this->used[$trunk])) {
-                    continue;
-                }
-
-                $before = [$this->routes, $this->used, $this->cost];
-
-                if (! $this->withdraw($trunk) || $this->cost > $before[2] - 1e-9) {
-                    [$this->routes, $this->used, $this->cost] = $before;
-                } else {
-                    $better = true;
-                }
-            }
-        } while ($better);
-    }
-
-    /**
-     * Снять с трассы все провода и проложить их по остальным.
-     */
-    private function withdraw(string $trunk): bool
-    {
-        [$a, $b] = explode('|', $trunk);
-        $wires = array_keys(array_filter($this->routes, static function (array $route) use ($a, $b): bool {
-            $place = array_search($a, $route, true);
-
-            return $place !== false && in_array($b, [$route[$place - 1] ?? null, $route[$place + 1] ?? null], true);
-        }));
         $links = [];
 
         foreach (array_keys($this->used) as $segment) {
-            if ($segment !== $trunk) {
-                [$x, $y] = explode('|', $segment);
-                $links[$x][$y] = $links[$y][$x] = $this->getLength($x, $y);
-            }
+            [$a, $b] = explode('|', $segment);
+            $links[$a][$b] = $links[$b][$a] = $this->getLength($a, $b);
         }
 
-        foreach ($wires as $wire) {
-            $this->count($this->routes[$wire], -1);
+        $net = new WireNet($links, array_fill_keys(array_map(
+            static fn (int $vertex): string => 'v:'.$vertex,
+            array_keys($this->vertexes),
+        ), true), $this->force);
+
+        foreach ($this->routes as $edge => $route) {
+            $net->put($edge, $route);
+            $this->count($route, -1);
         }
 
-        foreach ($wires as $wire) {
-            $chain = $this->crossed->chains[$wire];
-            $route = $this->findRoute($links, 'v:'.$chain[0], 'v:'.$chain[count($chain) - 1]);
+        $net->reroute();
+        $net->thin();
 
-            if ($route === null) {
-                return false;
-            }
-
-            $this->routes[$wire] = $route;
-            $this->count($route, 1);
+        foreach ($net->routes() as $edge => $route) {
+            $this->routes[(string) $edge] = array_map(strval(...), $route);
+            $this->count($this->routes[(string) $edge], 1);
         }
-
-        return true;
-    }
-
-    /**
-     * Самая дешёвая дорога по трассам: занятая другими стоит только длины
-     * провода. Через чужие вершины идти нельзя.
-     *
-     * @param array<string, array<string, float>> $links
-     *
-     * @return non-empty-list<string>|null
-     */
-    private function findRoute(array $links, string $from, string $to): ?array
-    {
-        // Даже когда важны только трассы, из равных нужна дорога короче.
-        $wire = max(1 - $this->force, self::DETOUR);
-        $cost = [$from => 0.0];
-        $previous = [];
-        $done = [];
-        $queue = new SplPriorityQueue();
-        $queue->insert($from, 0.0);
-
-        while (! $queue->isEmpty()) {
-            /** @var string $node */
-            $node = $queue->extract();
-
-            if (isset($done[$node])) {
-                continue;
-            }
-
-            $done[$node] = true;
-
-            if ($node === $to) {
-                break;
-            }
-
-            if ($node !== $from && $node[0] === 'v' && isset($this->vertexes[(int) substr($node, 2)])) {
-                continue;
-            }
-
-            foreach ($links[$node] ?? [] as $next => $length) {
-                $free = isset($this->used[$node < $next ? $node.'|'.$next : $next.'|'.$node]);
-                $total = $cost[$node] + $length * ($wire + ($free ? 0.0 : $this->force)) + 1e-9;
-
-                if ($total < ($cost[$next] ?? INF)) {
-                    $cost[$next] = $total;
-                    $previous[$next] = $node;
-                    $queue->insert($next, -$total);
-                }
-            }
-        }
-
-        if (! isset($done[$to])) {
-            return null;
-        }
-
-        $route = [$to];
-
-        for ($node = $to; $node !== $from; $node = $previous[$node]) {
-            array_unshift($route, $previous[$node]);
-        }
-
-        return $route;
     }
 
     public function toHarness(): Harness
