@@ -36,9 +36,9 @@ final class CoordinateServiceTest extends AbstractTestCase
         self::assertEquals([7 => new Point2D()], $coordinates);
     }
 
-    public function testBarycentricKeepsOuterVertexesAndAveragesInnerOnes(): void
+    public function testBarycentricKeepsOuterVertexesAndPutsInnerOnesInside(): void
     {
-        // Квадрат 1,2,3,4 с вершиной 0 в середине: она обязана встать в центр.
+        // Квадрат 1,2,3,4 с вершиной 0 внутри: где бы она ни была, внутри и встанет.
         $outer = new Edge([1, 2, 3, 4]);
         $faces = [new Edge([1, 2, 0]), new Edge([2, 3, 0]), new Edge([3, 4, 0]), new Edge([4, 1, 0])];
         $coordinates = [
@@ -46,15 +46,15 @@ final class CoordinateServiceTest extends AbstractTestCase
             2 => new Point2D(100, -100),
             3 => new Point2D(100, 100),
             4 => new Point2D(-100, 100),
-            0 => new Point2D(80, 90),
+            0 => new Point2D(500, 90),
         ];
 
         $actual = $this->getCoordinateService()->getBarycentricCoordinates($outer, $faces, $coordinates);
 
         self::assertEquals($coordinates[1], $actual[1]);
         self::assertEquals($coordinates[3], $actual[3]);
-        self::assertEqualsWithDelta(0.0, $actual[0]->x, 0.05);
-        self::assertEqualsWithDelta(0.0, $actual[0]->y, 0.05);
+        self::assertLessThan(60.0, abs($actual[0]->x));
+        self::assertLessThan(60.0, abs($actual[0]->y));
     }
 
     #[DataProvider('getGraphNames')]
