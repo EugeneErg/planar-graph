@@ -1,11 +1,27 @@
 {
     "name": "eugene-erg/graphs",
-    "type": "project",
-    "description": "Planar graphs: планарная укладка графа и её отрисовка в анимированный SVG",
+    "type": "library",
+    "description": "Planar graph drawing: animated SVG, orthogonal and PCB-like layered layouts, wire harnesses. Плоская укладка графа и её отрисовка",
+    "keywords": [
+        "graph",
+        "planar",
+        "graph-drawing",
+        "layout",
+        "svg",
+        "orthogonal",
+        "pcb",
+        "wire-harness",
+        "tutte"
+    ],
     "license": "MIT",
+    "authors": [
+        {
+            "name": "Eugene Barshev",
+            "homepage": "https://github.com/EugeneErg"
+        }
+    ],
     "require": {
-        "php": "^8.3",
-        "ext-dom": "*"
+        "php": "^8.3"
     },
     "autoload": {
         "psr-4": {
@@ -13,6 +29,7 @@
         }
     },
     "require-dev": {
+        "ext-dom": "*",
         "friendsofphp/php-cs-fixer": "^3.58",
         "phpstan/phpstan": "^2.4",
         "phpunit/phpunit": "^10.5"
