@@ -1,0 +1,16 @@
+name: Release
+
+# Влитый реквест, в описании которого есть строка «Release: **1.2.0**»
+# (или major, minor, patch), получает тег и выпуск. Без строки — ничего.
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.event.pull_request.merged
+    uses: EugeneErg/workflows/.github/workflows/release.yml@main
