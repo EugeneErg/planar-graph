@@ -6,6 +6,12 @@ namespace EugeneErg\Graphs;
 
 use EugeneErg\Graphs\Services\ArcService;
 use EugeneErg\Graphs\Services\ArenaGeometry;
+use EugeneErg\Graphs\Services\BallCameraService;
+use EugeneErg\Graphs\Services\BallGeometryService;
+use EugeneErg\Graphs\Services\BallInsideOutAnimationService;
+use EugeneErg\Graphs\Services\BallInsideOutService;
+use EugeneErg\Graphs\Services\BallMorphService;
+use EugeneErg\Graphs\Services\BallSvgService;
 use EugeneErg\Graphs\Services\CanvasService;
 use EugeneErg\Graphs\Services\ClearanceService;
 use EugeneErg\Graphs\Services\CoordinateService;
@@ -13,6 +19,7 @@ use EugeneErg\Graphs\Services\EdgeService;
 use EugeneErg\Graphs\Services\EvenRelaxation;
 use EugeneErg\Graphs\Services\TutteWeightsRelaxation;
 use EugeneErg\Graphs\Services\PlanarMorphService;
+use EugeneErg\Graphs\Services\EyeFigureService;
 use EugeneErg\Graphs\Services\GeometryService;
 use EugeneErg\Graphs\Services\LayeredLayoutService;
 use EugeneErg\Graphs\Services\LayeredSvgService;
@@ -28,6 +35,7 @@ use EugeneErg\Graphs\Services\InsideOutService;
 use EugeneErg\Graphs\Services\InsideOutSvgService;
 use EugeneErg\Graphs\Services\IntersectionService;
 use EugeneErg\Graphs\Services\MinCostFlowService;
+use EugeneErg\Graphs\Services\MinimizerService;
 use EugeneErg\Graphs\Services\MotionService;
 use EugeneErg\Graphs\Services\OrthogonalCompactionService;
 use EugeneErg\Graphs\Services\OrthogonalLayoutService;
@@ -116,6 +124,35 @@ final class PlanarServiceFactory
             relaxation: $relaxation instanceof TutteWeightsRelaxation ? $relaxation : null,
             morph: new PlanarMorphService(),
             motion: $this->motion(),
+        );
+    }
+
+    /**
+     * Выворачивание через шар: рисунок обтягивает шар и сходит с него
+     * с другим внешним полем. Пересечений нет ни в одном кадре.
+     *
+     * @param float $accuracy ровность рисунка на шаре: 1e-7 — ровнее всего, 1e-5 — быстрее
+     */
+    public function ballInsideOut(?RelaxationInterface $relaxation = null, float $accuracy = 1e-7): BallInsideOutAnimationService
+    {
+        return new BallInsideOutAnimationService($this->ballInsideOutFrames($relaxation, $accuracy), new BallSvgService());
+    }
+
+    /**
+     * Кадры выворачивания через шар: места вершин на шаре и его размер.
+     */
+    public function ballInsideOutFrames(?RelaxationInterface $relaxation = null, float $accuracy = 1e-7): BallInsideOutService
+    {
+        $relaxation ??= $this->relaxation();
+        $minimizer = new MinimizerService();
+
+        return new BallInsideOutService(
+            $this->create($relaxation),
+            $relaxation,
+            new EyeFigureService($minimizer, $accuracy),
+            new BallMorphService($minimizer),
+            new BallCameraService(),
+            new BallGeometryService(),
         );
     }
 
