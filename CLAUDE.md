@@ -63,7 +63,7 @@ php-cs-fixer. Внешних зависимостей в рантайме нет
 | сборка сервисов | `PlanarServiceFactory` |
 | выбор варианта укладки | `SliceAggregate`, `SliceInterface` и его реализации |
 | непланарный граф по плоским слоям: ребро, которому не нашлось грани, уходит на следующий слой | `LayerService`, `NotPlanarGraphException::$edge`, `PlanarService::assertPlanar` |
-| рисунок по слоям, как плата: первый слой ортогонально, остальные — дорожками между общими площадками; способ — опция (`LayerRouting`): «точно» — эскиз по укладке слоя и размеры по эскизу, «коротко» — кратчайшие дорожки, лишние слои | `LayeredLayoutService`, `RoutingGrid`, `TopologicalRoutingService` + `RoutingSketch` + `LooseEmbedding`, `FreeRoutingService` (перекладка по местам), `SketchPathService` (путь по эскизу), `SketchGeometryService`, `TraceStraighteningService`, `PadSizeService` (размеры площадок), `ShortestRoutingService`, `LayeredSvgService` |
+| рисунок по слоям, как плата: первый слой ортогонально, остальные — дорожками между общими площадками; способ — опция (`LayerRouting`): «точно» — эскиз по укладке слоя и размеры по эскизу, «коротко» — кратчайшие дорожки, лишние слои | `LayeredLayoutService`, `RoutingGrid`, `TopologicalRoutingService` + `RoutingSketch` + `LooseEmbedding`, `FreeRoutingService` (перекладка по местам), `SketchPathService` (путь по эскизу), `SketchGeometryService`, `TraceStraighteningService`, `PadSizeService` (размеры площадок), `LayeredPatchService` + `SheetPathService` + `LayeredSheet` (правка готовой платы), `ShortestRoutingService`, `LayeredSvgService` |
 | условия пользователя: внешнее поле; невыполнимое — исключение с причиной | `Constraint\OuterFace`, `IncompatibleConstraintException`, `PlanarService::getOuterFaceKey` |
 | выворачивание через поле: рисунок обтягивает шар и сходит с него с этим полем снаружи, без пересечений | `BallInsideOutService` (весь путь), `EyeFigureService` + `EyeFigure` (свёртка: фигура и глаз), `BallMorphService` (переход на шаре), `BallCameraService`, `BallSvgService`, `BallInsideOutAnimationService`, `BallFilm`, `BallFrame` |
 | энергия точек на шаре и поиск минимума | `BallPull`, `MinimizerService` (L-BFGS) |
@@ -583,6 +583,17 @@ php-cs-fixer. Внешних зависимостей в рантайме нет
   3,3 → 1,2; «коротко» — 1,25, и слоёв больше. Переразводка внутри укладки
   (`reroutePasses`) после этого не меняла ничего и убрана. Лишний слой —
   опция `layerPrice`: сколько длины он обязан сберечь.
+- **Правка платы не считает того, чего не касается** (`LayeredPatchService`).
+  Эскиз здесь не нужен: дорожки уже стоят, и новая ищется прямо между ними
+  (`SheetPathService`) — по линиям вдоль препятствий, в окне вокруг двух
+  площадок; окно растёт, только если волна дошла до его края. Нет чистого
+  пути — берётся путь поперёк чужих, и перейдённые перекладываются следом;
+  снятую не раз пересечь дороже, поэтому спор кончается. Дальше — щель,
+  которую потом раздвигают полосой (`LayeredSheet::spread`), и только потом
+  новый слой. На 80 вершинах и 120 рёбрах, где соединены соседи, правка —
+  0,14 с против 4,4 с целиком, длина к расстоянию 1,23 против 1,15. На
+  случайных рёбрах через всю плату выигрыш меньше, а слои прибавляются: там
+  лучше разложить заново.
 - **Размер площадки подгоняется по готовому рисунку** (`PadSizeService`).
   Полосы между краями площадок растягиваются целиком и только вширь, поэтому
   ни порядок, ни просветы не портятся, и способу прокладки знать о размерах
