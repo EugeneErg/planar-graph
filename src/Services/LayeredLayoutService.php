@@ -36,9 +36,6 @@ final readonly class LayeredLayoutService
     /** Сколько укладок слоя перебирать (каждую — со своим зеркалом). */
     private const int CANDIDATES = 4;
 
-    /** Сколько рисунков первого слоя перебирать, если не сказано иначе. */
-    private const int BASES = 8;
-
     public function __construct(
         private LayerService $layers,
         private OrthogonalLayoutService $orthogonal,
@@ -57,11 +54,6 @@ final readonly class LayeredLayoutService
      *     дорожки слоя (`TopologicalRoutingService::route`). Каждый проход
      *     примерно удваивает время, а на полных графах сокращает дорожки
      *     на несколько процентов; где-то разница может быть заметнее
-     * @param int $bases сколько рисунков первого слоя перебрать. Площадки
-     *     стоят там, где их поставил первый слой, и одинаково хороших
-     *     рисунков у него много, а дорожки верхних слоёв от него
-     *     отличаются в разы. Первый рисунок — по срезу `$slice`, остальные —
-     *     по случайным; время растёт пропорционально, 1 — только свой срез
      *
      * @throws Exception
      */
@@ -70,40 +62,10 @@ final readonly class LayeredLayoutService
         SliceAggregate $slice,
         LayerRouting $routing = LayerRouting::Exact,
         int $reroutePasses = 0,
-        int $bases = self::BASES,
     ): LayeredDrawing {
         $layers = $this->layers->split($connections);
+        $base = $this->orthogonal->connectionsToDrawing($layers[0], $slice);
         $upper = array_slice($layers, 1);
-        $best = $this->drawOnBase($layers[0], $upper, $slice, $routing, $reroutePasses);
-
-        // Плоскому графу перебирать нечего: дорожек сверху нет.
-        for ($seed = 1; $seed < $bases && $upper !== []; $seed++) {
-            $candidate = $this->drawOnBase($layers[0], $upper, new SliceAggregate(new SeededSlice($seed)), $routing, $reroutePasses);
-
-            if ([count($candidate->layers), $candidate->length()] < [count($best->layers), $best->length()]) {
-                $best = $candidate;
-            }
-        }
-
-        return $best;
-    }
-
-    /**
-     * Рисунок при одном выборе первого слоя.
-     *
-     * @param array<int, array<int, true>> $first
-     * @param list<array<int, array<int, true>>> $upper
-     *
-     * @throws Exception
-     */
-    private function drawOnBase(
-        array $first,
-        array $upper,
-        SliceAggregate $slice,
-        LayerRouting $routing,
-        int $reroutePasses,
-    ): LayeredDrawing {
-        $base = $this->orthogonal->connectionsToDrawing($first, $slice);
 
         if ($routing === LayerRouting::Short) {
             $grid = new RoutingGrid($base, self::SCALE);
@@ -124,9 +86,8 @@ final readonly class LayeredLayoutService
         SliceAggregate $slice,
         LayerRouting $routing = LayerRouting::Exact,
         int $reroutePasses = 0,
-        int $bases = self::BASES,
     ): string {
-        return $this->svg->render($this->connectionsToDrawing($connections, $slice, $routing, $reroutePasses, $bases));
+        return $this->svg->render($this->connectionsToDrawing($connections, $slice, $routing, $reroutePasses));
     }
 
     /**
