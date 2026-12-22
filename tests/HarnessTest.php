@@ -131,6 +131,21 @@ final class HarnessTest extends AbstractTestCase
         self::assertSame([], array_intersect($outer->vertexes, array_keys($harness->rotation)));
     }
 
+    /**
+     * Ранняя остановка подбора почти не удлиняет трассы.
+     */
+    public function testEarlyStopKeepsTheDrawingShort(): void
+    {
+        $lengths = array_map(function (float $tolerance): float {
+            $service = self::factory()->harness($tolerance);
+            $drawing = $service->connectionsToDrawing(self::getBig1(), new SliceAggregate(new ZeroSlice()), 1.0);
+
+            return $drawing->trench;
+        }, [0.0, 0.001]);
+
+        self::assertEqualsWithDelta(1.0, $lengths[1] / $lengths[0], 0.05);
+    }
+
     public function testSvgDrawsEveryWireAndVertex(): void
     {
         $svg = self::factory()->harness()->connectionsToSvg(self::getBig1(), new SliceAggregate(new ZeroSlice()));
