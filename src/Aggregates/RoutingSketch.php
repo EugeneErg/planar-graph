@@ -286,14 +286,14 @@ final class RoutingSketch
     }
 
     /**
-     * Длина всех дорожек на эскизе по точкам пересечений — чтобы сравнивать
-     * эскизы одного слоя между собой.
+     * Длина всех дорожек на эскизе (или одной) по точкам пересечений — чтобы
+     * сравнивать эскизы одного слоя между собой.
      */
-    public function length(): float
+    public function length(?string $trace = null): float
     {
         $length = 0.0;
 
-        foreach ($this->traces as $ids) {
+        foreach ($trace === null ? $this->traces : [$this->traces[$trace]] as $ids) {
             for ($k = 0; $k + 1 < count($ids); $k++) {
                 $a = $this->crossingPoint($ids[$k]);
                 $b = $this->crossingPoint($ids[$k + 1]);
