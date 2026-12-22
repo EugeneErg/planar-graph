@@ -4,7 +4,11 @@ declare(strict_types=1);
 
 namespace EugeneErg\Graphs\Services;
 
+use EugeneErg\Graphs\Aggregates\ArticulationVertexesAggregate;
+use EugeneErg\Graphs\Aggregates\LooseEmbedding;
 use EugeneErg\Graphs\Aggregates\RoutingSketch;
+use EugeneErg\Graphs\Exceptions\InvalidConnectionException;
+use EugeneErg\Graphs\Exceptions\InvalidVertexValueException;
 use EugeneErg\Graphs\ValueObjects\Point2D;
 use LogicException;
 use SplPriorityQueue;
@@ -22,11 +26,19 @@ use SplPriorityQueue;
  * есть топологически, — а топологически он есть всегда:
  *
  * - дорожка сходит с площадки на том участке края, который ей отводит
- *   укладка слоя: между выходами соседей до и после неё по кругу;
+ *   укладка слоя (`LooseEmbedding`): порядок внутри двусвязной ветви цел,
+ *   ветви не переплетены;
  * - сначала прокладывается остов слоя — он областей не замыкает;
  * - потом остальные рёбра: каждое по укладке лежит в одной грани уже
  *   проложенного, оба его участка края выходят в эту грань, и путь ищется
  *   по областям клеток внутри неё.
+ *
+ * Остов решает всё: когда он проложен, с какой стороны каких площадок
+ * идут остальные дорожки, уже определено. Поэтому он растёт дорожка за
+ * дорожкой, и каждый раз берётся та, чей настоящий путь — по эскизу,
+ * в обход уже лежащего — короче всех. Пока остов выбирался по расстоянию
+ * между площадками, близкая пара могла оказаться по разные стороны
+ * дорожки, её крюк обходили все следующие, и слой выходил втрое длиннее.
  *
  * Любую укладку можно непрерывно перенести так, чтобы вершины встали в
  * заданные точки, поэтому нужный эскиз существует всегда. Найти его не
@@ -41,143 +53,166 @@ final readonly class TopologicalRoutingService
      */
     private const float BEND = 4.0;
 
+    public function __construct(private GraphService $graph, private TreeService $tree)
+    {
+    }
+
     /**
-     * @param array<int, list<int>> $rotation укладка слоя: соседи против часовой стрелки
-     * @param list<array{int, int}> $order порядок рёбер: сначала остов
+     * @param array<int, list<int>> $rotation укладка связного слоя: соседи против часовой стрелки
+     * @param list<array{int, int}> $edges рёбра: в этом порядке ложатся те, что не вошли в остов
+     * @param bool $mirrored отразить самую большую ветвь слоя
      * @param int $passes сколько раз переразводить все дорожки; переразводка
      *     удваивает время и на K8–K12 сокращает дорожки лишь на несколько
      *     процентов, поэтому по умолчанию её нет
+     *
+     * @throws InvalidConnectionException
+     * @throws InvalidVertexValueException
      */
-    public function route(RoutingSketch $sketch, array $rotation, array $order, int $passes = 0): void
+    public function route(RoutingSketch $sketch, array $rotation, array $edges, bool $mirrored = false, int $passes = 0): void
     {
-        $exits = [];
+        $branches = $this->getBranches($rotation);
+        $embedding = new LooseEmbedding($rotation, $branches);
+        // Мелкие ветви выбирают зеркало сами, по первой дорожке, которой оно
+        // важно. У большой от зеркала зависит слишком много, чтобы решать
+        // по одной дорожке, — её положение приходит снаружи.
+        $embedding->fix($this->getLargestBranch($branches), $mirrored);
 
-        foreach ($order as [$a, $b]) {
-            $trace = $a.':'.$b;
-            $from = $this->getArc($sketch, $rotation, $exits, $a, $b);
-            $to = $this->getArc($sketch, $rotation, $exits, $b, $a);
-            $path = $this->findPath($sketch, $a, $b, $from, $to);
-
-            if ($path === null) {
-                throw new LogicException(sprintf('Эскиз: ребру %d-%d не нашлось пути внутри его грани.', $a, $b));
-            }
-
-            $this->place($sketch, $exits, $trace, $a, $b, $path);
+        foreach ($this->routeTree($sketch, $embedding, $edges) as [$a, $b]) {
+            $path = $this->findRoute($sketch, $embedding, $a, $b)
+                ?? throw new LogicException(sprintf('Эскиз: ребру %d-%d не нашлось пути внутри его грани.', $a, $b));
+            $this->place($sketch, $embedding, $a, $b, $path);
         }
 
         // Переразводка: дорожка снимается и кладётся заново, когда все
         // остальные уже на месте. Снятая дорожка сливает две грани в одну;
-        // новая, сходящая с тех же участков краёв, делит её на те же две —
-        // укладка та же, а путь теперь выбран с оглядкой на всех, а не
-        // только на тех, кто лёг раньше. Старый путь среди вариантов есть,
-        // поэтому новый не длиннее.
+        // новая делит её так же — укладка та же, а путь теперь выбран
+        // с оглядкой на всех, а не только на тех, кто лёг раньше.
         for ($pass = 0; $pass < $passes; $pass++) {
-            foreach ($order as [$a, $b]) {
+            foreach ($edges as [$a, $b]) {
                 $trace = $a.':'.$b;
                 $ids = $sketch->traces()[$trace];
-                unset($exits[$a][$ids[0]], $exits[$b][$ids[count($ids) - 1]]);
+                $embedding->erase($a, $b, $ids[0], $ids[count($ids) - 1]);
                 $sketch->removeTrace($trace);
-                $path = $this->findPath(
-                    $sketch,
-                    $a,
-                    $b,
-                    $this->getArc($sketch, $rotation, $exits, $a, $b),
-                    $this->getArc($sketch, $rotation, $exits, $b, $a),
-                ) ?? throw new LogicException(sprintf('Эскиз: ребро %d-%d не легло обратно в свою грань.', $a, $b));
-                $this->place($sketch, $exits, $trace, $a, $b, $path);
+                $path = $this->findRoute($sketch, $embedding, $a, $b)
+                    ?? throw new LogicException(sprintf('Эскиз: ребро %d-%d не легло обратно в свою грань.', $a, $b));
+                $this->place($sketch, $embedding, $a, $b, $path);
             }
         }
     }
 
     /**
-     * @param array<int, array<int, int>> $exits
-     * @param list<array{string, array{int, int}|null}> $path
+     * Проложить остов, каждый раз беря самую короткую из возможных дорожек.
+     *
+     * @param list<array{int, int}> $edges
+     *
+     * @return array<int, array{int, int}> рёбра, не вошедшие в остов
      */
-    private function place(RoutingSketch $sketch, array &$exits, string $trace, int $a, int $b, array $path): void
+    private function routeTree(RoutingSketch $sketch, LooseEmbedding $embedding, array $edges): array
     {
-        $sketch->addTrace($trace, $path);
-        $ids = $sketch->traces()[$trace];
-        $exits[$a][$ids[0]] = $b;
-        $exits[$b][$ids[count($ids) - 1]] = $a;
+        $part = [];
+
+        foreach ($edges as [$a, $b]) {
+            $part[$a] = $a;
+            $part[$b] = $b;
+        }
+
+        while (true) {
+            $best = null;
+
+            foreach ($edges as $key => [$a, $b]) {
+                if ($part[$a] !== $part[$b]) {
+                    $route = $this->findRoute($sketch, $embedding, $a, $b, $best[0]['cost'] ?? INF);
+                    $best = $route === null ? $best : [$route, $key];
+                }
+            }
+
+            if ($best === null) {
+                return $edges;
+            }
+
+            [$route, $key] = $best;
+            [$a, $b] = $edges[$key];
+            unset($edges[$key]);
+            $this->place($sketch, $embedding, $a, $b, $route);
+            [$from, $to] = [$part[$a], $part[$b]];
+            $part = array_map(static fn (int $root): int => $root === $from ? $to : $root, $part);
+        }
     }
 
     /**
-     * Щели края площадки `$vertex`, через которые по укладке может выйти
-     * дорожка к `$neighbour`: между выходами ближайших нарисованных соседей
-     * до и после него против часовой стрелки.
+     * Лучший путь ребра среди положений его ветви, если он дешевле `$limit`.
+     *
+     * @return array{cost: float, path: list<array{string, array{int, int}|null}>, mirrored: bool|null}|null
+     */
+    private function findRoute(RoutingSketch $sketch, LooseEmbedding $embedding, int $a, int $b, float $limit = INF): ?array
+    {
+        $best = null;
+
+        foreach ($embedding->getSides($a, $b) as $mirrored) {
+            $found = $this->findPath(
+                $sketch,
+                $a,
+                $b,
+                $embedding->getGaps($sketch, $a, $b, $mirrored),
+                $embedding->getGaps($sketch, $b, $a, $mirrored),
+                $best['cost'] ?? $limit,
+            );
+            $best = $found === null ? $best : [...$found, 'mirrored' => $mirrored];
+        }
+
+        return $best;
+    }
+
+    /**
+     * @param array{cost: float, path: list<array{string, array{int, int}|null}>, mirrored: bool|null} $route
+     */
+    private function place(RoutingSketch $sketch, LooseEmbedding $embedding, int $a, int $b, array $route): void
+    {
+        $sketch->addTrace($a.':'.$b, $route['path']);
+        $ids = $sketch->traces()[$a.':'.$b];
+        $embedding->draw($a, $b, $ids[0], $ids[count($ids) - 1], $route['mirrored']);
+    }
+
+    /**
+     * Двусвязная ветвь каждого ребра: у двух ветвей общая вершина не больше
+     * чем одна, поэтому ветвь ребра — та, где лежат оба его конца.
      *
      * @param array<int, list<int>> $rotation
-     * @param array<int, array<int, int>> $exits площадка => пересечение-выход => сосед
      *
-     * @return array<string, true>
+     * @return array<int, array<int, int>>
+     *
+     * @throws InvalidConnectionException
+     * @throws InvalidVertexValueException
      */
-    private function getArc(RoutingSketch $sketch, array $rotation, array $exits, int $vertex, int $neighbour): array
+    private function getBranches(array $rotation): array
     {
-        $rim = $sketch->padRim($vertex);
-        $drawn = $exits[$vertex] ?? [];
-        $sequence = [];
+        $connections = array_map(static fn (array $around): array => array_fill_keys($around, true), $rotation);
+        $tree = $this->tree->fromConnectionGraph(
+            new ArticulationVertexesAggregate($this->graph->createFromConnections($connections)),
+        );
+        $result = [];
 
-        foreach ($rim as [$side, $forward]) {
-            $list = $sketch->crossingsOf($side);
-            $count = count($list);
-            $ordered = $forward ? $list : array_reverse($list);
-
-            for ($step = 0; $step <= $count; $step++) {
-                $sequence[] = ['g', $side.':'.($forward ? $step : $count - $step)];
-
-                if ($step < $count) {
-                    $sequence[] = ['c', $ordered[$step]];
+        foreach (array_values($tree->branches) as $number => $branch) {
+            foreach ($branch->getVertexes() as $a) {
+                foreach ($branch->getVertexes() as $b) {
+                    if (isset($connections[$a][$b])) {
+                        $result[$a][$b] = $number;
+                    }
                 }
             }
         }
 
-        if (count($drawn) < 2) {
-            return self::onlyGaps($sequence);
-        }
-
-        $around = $rotation[$vertex];
-        $count = count($around);
-        $start = (int) array_search($neighbour, $around, true);
-        $byNeighbour = array_flip($drawn);
-        $before = null;
-        $after = null;
-
-        for ($step = 1; $step < $count && ($before === null || $after === null); $step++) {
-            $before ??= isset($byNeighbour[$around[($start - $step + $count) % $count]])
-                ? $byNeighbour[$around[($start - $step + $count) % $count]]
-                : null;
-            $after ??= isset($byNeighbour[$around[($start + $step) % $count]])
-                ? $byNeighbour[$around[($start + $step) % $count]]
-                : null;
-        }
-
-        $length = count($sequence);
-        $from = (int) array_search(['c', $before], $sequence, true);
-        $arc = [];
-
-        for ($index = ($from + 1) % $length; $sequence[$index] !== ['c', $after]; $index = ($index + 1) % $length) {
-            $arc[] = $sequence[$index];
-        }
-
-        return self::onlyGaps($arc);
+        return $result;
     }
 
     /**
-     * @param list<array{string, int|string}> $items щели («g») и пересечения («c») края по обходу
-     *
-     * @return array<string, true>
+     * @param array<int, array<int, int>> $branches
      */
-    private static function onlyGaps(array $items): array
+    private function getLargestBranch(array $branches): int
     {
-        $result = [];
+        $sizes = array_count_values(array_merge(...array_map(array_values(...), array_values($branches))));
 
-        foreach ($items as [$kind, $value]) {
-            if ($kind === 'g') {
-                $result[(string) $value] = true;
-            }
-        }
-
-        return $result;
+        return (int) array_search(max([0, ...$sizes]), $sizes, true);
     }
 
     /**
@@ -194,10 +229,11 @@ final readonly class TopologicalRoutingService
      *
      * @param array<string, true> $from
      * @param array<string, true> $to
+     * @param float $limit искать только дешевле этого
      *
-     * @return list<array{string, array{int, int}|null}>|null
+     * @return array{cost: float, path: list<array{string, array{int, int}|null}>}|null
      */
-    private function findPath(RoutingSketch $sketch, int $source, int $target, array $from, array $to): ?array
+    private function findPath(RoutingSketch $sketch, int $source, int $target, array $from, array $to, float $limit): ?array
     {
         $queue = new SplPriorityQueue();
         $queue->setExtractFlags(SplPriorityQueue::EXTR_DATA);
@@ -217,11 +253,17 @@ final readonly class TopologicalRoutingService
             $queue->insert([$gap, $cell, 0.0], [0.0, $order--]);
         }
 
+        $best = null;
+
         while (! $queue->isEmpty()) {
             /** @var array{string, array{int, int}, float} $item */
             $item = $queue->extract();
             [$gap, $cell, $spent] = $item;
             $key = $gap.'>'.$cell[0].':'.$cell[1];
+
+            if ($spent >= $limit) {
+                break;
+            }
 
             if ($spent > ($cost[$key] ?? INF)) {
                 continue;
@@ -243,9 +285,14 @@ final readonly class TopologicalRoutingService
                 $pad = $sketch->padOf(...$beyond);
                 $step = $spent + $this->distance($here, $sketch->gapPoint($next)) + self::BEND * $this->bends($gap, $next);
 
+                if ($step >= $limit) {
+                    continue;
+                }
+
                 if ($pad !== null) {
                     if ($pad === $target && isset($to[$next])) {
-                        return [...$this->unwind($key, $previous), [$next, null]];
+                        $limit = $step;
+                        $best = [$key, $next];
                     }
 
                     continue;
@@ -263,7 +310,9 @@ final readonly class TopologicalRoutingService
             }
         }
 
-        return null;
+        return $best === null
+            ? null
+            : ['cost' => $limit, 'path' => [...$this->unwind($best[0], $previous), [$best[1], null]]];
     }
 
     /**
