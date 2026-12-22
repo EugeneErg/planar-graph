@@ -53,16 +53,22 @@ final readonly class EyeFigure
     }
 
     /**
-     * Другой плоский рисунок с того же места, с которого в начале видна
-     * фигура: издалека высоты не видны.
+     * То же, но вершины на плоскости стоят по другому рисунку; высоты
+     * остаются прежними.
      *
      * @param array<int, Point2D> $layout
      *
-     * @return array<int, Point3D>
+     * @return array<int, Point3D> только вершины рисунка
      */
-    public function viewFlat(array $layout): array
+    public function viewLayout(array $layout, float $moment): array
     {
-        return $this->look(array_map(static fn (Point2D $point): Point3D => new Point3D($point->x, $point->y), $layout), .0);
+        $points = [];
+
+        foreach ($layout as $vertex => $point) {
+            $points[$vertex] = new Point3D($point->x, $point->y, $this->points[$vertex]->z);
+        }
+
+        return $this->look($points, $moment);
     }
 
     /**
