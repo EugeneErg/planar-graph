@@ -18,7 +18,6 @@ use EugeneErg\Graphs\Services\CoordinateService;
 use EugeneErg\Graphs\Services\EdgeService;
 use EugeneErg\Graphs\Services\EvenRelaxation;
 use EugeneErg\Graphs\Services\TutteWeightsRelaxation;
-use EugeneErg\Graphs\Services\PlanarMorphService;
 use EugeneErg\Graphs\Services\EyeFigureService;
 use EugeneErg\Graphs\Services\GeometryService;
 use EugeneErg\Graphs\Services\LayeredLayoutService;
@@ -30,9 +29,6 @@ use EugeneErg\Graphs\Services\SketchGeometryService;
 use EugeneErg\Graphs\Services\TraceStraighteningService;
 use EugeneErg\Graphs\Services\EmbeddingService;
 use EugeneErg\Graphs\Services\GraphService;
-use EugeneErg\Graphs\Services\InsideOutAnimationService;
-use EugeneErg\Graphs\Services\InsideOutService;
-use EugeneErg\Graphs\Services\InsideOutSvgService;
 use EugeneErg\Graphs\Services\IntersectionService;
 use EugeneErg\Graphs\Services\MinCostFlowService;
 use EugeneErg\Graphs\Services\MinimizerService;
@@ -102,46 +98,20 @@ final class PlanarServiceFactory
     }
 
     /**
-     * Выворачивание через выбранное поле: от связей до картинки.
-     */
-    public function insideOut(?RelaxationInterface $relaxation = null): InsideOutAnimationService
-    {
-        return new InsideOutAnimationService($this->insideOutFrames($relaxation), new InsideOutSvgService($this->geometry()));
-    }
-
-    /**
-     * Кадры выворачивания. Плоский переход по весам Татта работает, только
-     * если расслабление — подбор весов: ему нужны звёзды граней; с другим
-     * расслаблением выворачивание смешивает укладки по-старому.
-     */
-    public function insideOutFrames(?RelaxationInterface $relaxation = null): InsideOutService
-    {
-        $relaxation ??= $this->relaxation();
-
-        return new InsideOutService(
-            $this->create($relaxation),
-            $this->geometry(),
-            relaxation: $relaxation instanceof TutteWeightsRelaxation ? $relaxation : null,
-            morph: new PlanarMorphService(),
-            motion: $this->motion(),
-        );
-    }
-
-    /**
-     * Выворачивание через шар: рисунок обтягивает шар и сходит с него
-     * с другим внешним полем. Пересечений нет ни в одном кадре.
+     * Выворачивание через выбранное поле: рисунок обтягивает шар и сходит
+     * с него с этим полем снаружи. Пересечений нет ни в одном кадре.
      *
      * @param float $accuracy ровность рисунка на шаре: 1e-7 — ровнее всего, 1e-5 — быстрее
      */
-    public function ballInsideOut(?RelaxationInterface $relaxation = null, float $accuracy = 1e-7): BallInsideOutAnimationService
+    public function insideOut(?RelaxationInterface $relaxation = null, float $accuracy = 1e-7): BallInsideOutAnimationService
     {
-        return new BallInsideOutAnimationService($this->ballInsideOutFrames($relaxation, $accuracy), new BallSvgService());
+        return new BallInsideOutAnimationService($this->insideOutFrames($relaxation, $accuracy), new BallSvgService());
     }
 
     /**
-     * Кадры выворачивания через шар: места вершин на шаре и его размер.
+     * Кадры выворачивания: места вершин на шаре и его размер.
      */
-    public function ballInsideOutFrames(?RelaxationInterface $relaxation = null, float $accuracy = 1e-7): BallInsideOutService
+    public function insideOutFrames(?RelaxationInterface $relaxation = null, float $accuracy = 1e-7): BallInsideOutService
     {
         $relaxation ??= $this->relaxation();
         $minimizer = new MinimizerService();

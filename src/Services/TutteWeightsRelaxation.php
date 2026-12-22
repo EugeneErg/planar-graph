@@ -17,7 +17,6 @@ use EugeneErg\Graphs\ValueObjects\Point2D;
  *     around: list<list<array{int, int}>>,
  *     real: list<int>,
  *     lines: list<array{int, int}>,
- *     faces: list<array-key>,
  *     center: Point2D,
  *     radius: float,
  *     start: float,
@@ -79,23 +78,22 @@ final readonly class TutteWeightsRelaxation implements RelaxationInterface
     }
 
     /**
-     * То же расслабление по частям: кадры подбора весов, где каждой
-     * внутренней грани найдена звезда — точка, из которой видна вся грань
-     * (`stars`, по ключам `$edges`), — и отдельно кадры доводки. Последний
-     * кадр подбора — Татт, а у Татта каждая грань видна из своей звезды:
-     * на этом держится выворачивание (`PlanarMorphService`).
+     * То же расслабление по частям: кадры подбора весов и отдельно кадры
+     * доводки. Последний кадр подбора — Татт со звёздами, а у него в каждой
+     * грани есть точка, из которой видна она вся: на этом держится
+     * выворачивание (`BallInsideOutService`).
      *
      * @param Edge[] $edges внутренние грани
      * @param array<int, Point2D> $coordinates
      *
-     * @return array{frames: list<array<int, Point2D>>, polish: list<array<int, Point2D>>, stars: array<array-key, Point2D>}
+     * @return array{frames: list<array<int, Point2D>>, polish: list<array<int, Point2D>>}
      */
     public function relaxDetailed(Edge $outerEdge, array $edges, array $coordinates): array
     {
         $model = $this->getModel($outerEdge, $edges, $coordinates);
 
         if ($model === null) {
-            return ['frames' => [$coordinates], 'polish' => $this->polish($outerEdge, $edges, [$coordinates]), 'stars' => []];
+            return ['frames' => [$coordinates], 'polish' => $this->polish($outerEdge, $edges, [$coordinates])];
         }
 
         $parameters = array_merge(array_fill(0, count($model['links']), .0), $this->getShares($model, $coordinates));
@@ -105,7 +103,7 @@ final readonly class TutteWeightsRelaxation implements RelaxationInterface
         $last = $this->toCoordinates($model, $state, $coordinates);
 
         if (! $this->motion->isTransitionPlanar($coordinates, $last, $model['lines'])) {
-            return ['frames' => $frames, 'polish' => $this->polish($outerEdge, $edges, $frames), 'stars' => []];
+            return ['frames' => $frames, 'polish' => $this->polish($outerEdge, $edges, $frames)];
         }
 
         $frames[] = $last;
@@ -157,15 +155,7 @@ final readonly class TutteWeightsRelaxation implements RelaxationInterface
             }
         }
 
-        $stars = [];
-
-        foreach ($model['free'] as $position => $vertex) {
-            if ($vertex < 0) {
-                $stars[$model['faces'][-1 - $vertex]] = new Point2D($state['x'][$position], $state['y'][$position]);
-            }
-        }
-
-        return ['frames' => $frames, 'polish' => $this->polish($outerEdge, $edges, $frames), 'stars' => $stars];
+        return ['frames' => $frames, 'polish' => $this->polish($outerEdge, $edges, $frames)];
     }
 
     /**
@@ -247,15 +237,13 @@ final readonly class TutteWeightsRelaxation implements RelaxationInterface
 
         $real = array_values(array_filter($real, static fn (int $vertex): bool => isset($linked[$vertex])));
         $star = -1;
-        $faceKeys = [];
 
-        foreach ($faces as $key => $face) {
+        foreach ($faces as $face) {
             foreach (array_unique($face->vertexes) as $vertex) {
                 $pairs[$star.':'.$vertex] = [$star, $vertex];
             }
 
             $free[] = $star;
-            $faceKeys[] = $key;
             $star--;
         }
 
@@ -291,7 +279,6 @@ final readonly class TutteWeightsRelaxation implements RelaxationInterface
             'around' => $around,
             'real' => $real,
             'lines' => $lines,
-            'faces' => $faceKeys,
             ...$circle,
         ];
     }
