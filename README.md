@@ -237,6 +237,20 @@ $svg = $factory->harness()->connectionsToSvg($connections, new SliceAggregate(ne
 в общей трассе провода меняются местами. У плоского графа опция ничего
 не меняет, а внешнее поле (`OuterFace`) можно задать только плоскому.
 
+Если приборы уже стоят, задайте их места:
+
+```php
+$svg = $factory->harness()->connectionsToSvg(
+    $connections, new SliceAggregate(new ZeroSlice()), 0.8, insulated: true, places: [
+        0 => new Point2D(0, 0), 1 => new Point2D(30, 0), 2 => new Point2D(0, 20), // …
+    ],
+);
+```
+
+Нужны места всех вершин, ось y вниз. Рисунок выходит в другом масштабе,
+но вершины стоят так же, а трассы и развилки ложатся между ними и обходят
+чужие.
+
 Сколько искать лучшие места, задаёт `$factory->harness(tolerance: 0.001)`:
 больше — быстрее и грубее, 0 — до упора. То же у обычного рисунка:
 `$factory->create($factory->relaxation(tolerance: 0.01))`.

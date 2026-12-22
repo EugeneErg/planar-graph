@@ -34,6 +34,9 @@ final readonly class TutteWeightsRelaxation implements RelaxationInterface
     /** Во сколько раз вес ребра самое большее отходит от единицы: e^LIMIT. */
     private const float LIMIT = 6.0;
 
+    /** Самый узкий просвет проводки в долях радиуса, при котором числам ещё можно верить. */
+    private const float SMALLEST = 1e-6;
+
     /** Сколько прошлых шагов помнит L-BFGS. */
     private const int MEMORY = 7;
 
@@ -658,6 +661,18 @@ final readonly class TutteWeightsRelaxation implements RelaxationInterface
         }
 
         $minimum = max(min([INF, ...$squares]), 1e-24);
+
+        // Цель проводки — длина в просветах, размер ей безразличен, и рисунок
+        // может сжаться в точку. Там просвет упирается в нижний предел, а длина
+        // падает дальше, и цель врёт, что становится лучше. Поэтому рисунок,
+        // которому не хватает точности чисел, не годится вовсе.
+        if ($model['wires'] !== [] && $minimum < (self::SMALLEST * $model['radius']) ** 2) {
+            $still = array_fill(0, count($x), .0);
+            $fixed = array_fill(0, count($ox), .0);
+
+            return [INF, $still, $still, $fixed, $fixed];
+        }
+
         $half = $this->power / 2;
         $sum = .0;
         $shares = [];

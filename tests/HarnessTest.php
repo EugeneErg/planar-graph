@@ -10,6 +10,7 @@ use EugeneErg\Graphs\Exceptions\NotPlanarGraphException;
 use EugeneErg\Graphs\Services\EmbeddingService;
 use EugeneErg\Graphs\Services\FrameService;
 use EugeneErg\Graphs\Services\HarnessTopologyService;
+use EugeneErg\Graphs\Services\TriangulationService;
 use EugeneErg\Graphs\ValueObjects\Constraint\OuterFace;
 use EugeneErg\Graphs\ValueObjects\Harness\Crossed;
 use EugeneErg\Graphs\ValueObjects\Harness\Harness;
@@ -20,6 +21,8 @@ use EugeneErg\Graphs\ValueObjects\SeededSlice;
 use EugeneErg\Graphs\ValueObjects\ZeroSlice;
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Random\Engine\Mt19937;
+use Random\Randomizer;
 
 /**
  * Рисунок жгутом: каждое ребро нарисовано своим проводом, провода не
@@ -244,6 +247,116 @@ final class HarnessTest extends AbstractTestCase
 
         self::assertSame($svg[0], $svg[1]);
         self::assertStringNotContainsString('class="gap"', $svg[0]);
+    }
+
+    /**
+     * Места заданы: вершины стоят так же, с точностью до масштаба, провода
+     * обходят чужие вершины, а пары пересекаются не больше раза.
+     *
+     * @param array<int, array<int, true>> $connections
+     * @param array<int, Point2D> $places
+     */
+    #[DataProvider('getPlaced')]
+    public function testGivenPlacesAreKept(array $connections, array $places, float $force): void
+    {
+        $drawing = self::factory()->harness()->connectionsToDrawing(
+            $connections,
+            new SliceAggregate(new ZeroSlice()),
+            $force,
+            insulated: true,
+            places: $places,
+        );
+
+        self::assertCount(intdiv(array_sum(array_map(count(...), $connections)), 2), $drawing->wires);
+        self::assertEqualsCanonicalizing(array_keys($connections), array_keys($drawing->vertexes));
+
+        foreach (self::getCrossings($drawing) as $pair => $crossings) {
+            $ends = array_merge(...array_map(static fn (string $edge): array => explode('-', $edge), explode(' ', $pair)));
+
+            self::assertSame(1, $crossings, sprintf('Провода %s пересекаются %d раза.', $pair, $crossings));
+            self::assertCount(4, array_unique($ends), sprintf('Провода %s с общим концом пересекаются.', $pair));
+        }
+
+        [$first] = array_keys($places);
+        $scale = null;
+
+        foreach ($places as $vertex => $place) {
+            $given = [$place->x - $places[$first]->x, $place->y - $places[$first]->y];
+            $drawn = [
+                $drawing->vertexes[$vertex]->x - $drawing->vertexes[$first]->x,
+                $drawing->vertexes[$vertex]->y - $drawing->vertexes[$first]->y,
+            ];
+
+            if ($vertex !== $first) {
+                $scale ??= hypot(...$drawn) / hypot(...$given);
+                self::assertEqualsWithDelta([$given[0] * $scale, $given[1] * $scale], $drawn, 1e-6 * $scale * hypot(...$given));
+            }
+        }
+    }
+
+    /**
+     * @return iterable<string, array{array<int, array<int, true>>, array<int, Point2D>, float}>
+     */
+    public static function getPlaced(): iterable
+    {
+        foreach ([0.0, 0.6, 1.0] as $force) {
+            yield 'K6 сеткой, сила '.$force => [self::getComplete(6), self::getGrid(range(0, 5), 3), $force];
+            // Провод 0-2 обязан обойти вершину 1.
+            yield 'K5 на одной прямой, сила '.$force => [self::getComplete(5), self::getGrid(range(0, 4), 5), $force];
+            yield 'несвязный, сила '.$force => [[[1 => true], [0 => true], [3 => true], [2 => true], []], self::getGrid(range(0, 4), 2), $force];
+
+            for ($seed = 1; $seed <= 12; $seed++) {
+                $graphs = new RandomGraphs($seed);
+                $graph = ($seed % 2 === 0 ? $graphs->nonPlanar() : $graphs->planar())[1];
+                $cells = (new Randomizer(new Mt19937($seed)))->shuffleArray(range(0, 48));
+                $grid = self::getGrid($cells, 7);
+                yield sprintf('seed %d, сила %s', $seed, $force) => [
+                    $graph,
+                    array_combine(array_keys($graph), array_map(static fn (int $number): Point2D => $grid[$number], range(0, count($graph) - 1))),
+                    $force,
+                ];
+            }
+        }
+    }
+
+    public function testPlacesNeedInsulation(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('insulated');
+        self::factory()->harness()->connectionsToDrawing(self::getComplete(3), new SliceAggregate(new ZeroSlice()), places: self::getGrid([0, 1, 2], 3));
+    }
+
+    /**
+     * Точки на одной прямой, на одном круге и просто сеткой: треугольники
+     * покрывают весь прямоугольник, и у каждого есть площадь.
+     */
+    public function testTriangulationCoversTheFrame(): void
+    {
+        $points = self::getGrid(range(0, 24), 5);
+        $corners = [100 => new Point2D(-5, -5), 101 => new Point2D(45, -5), 102 => new Point2D(45, 45), 103 => new Point2D(-5, 45)];
+        $all = $points + $corners;
+        $triangles = (new TriangulationService())->triangulate($all, [100, 101, 102, 103]);
+        $area = 0.0;
+
+        foreach ($triangles as [$a, $b, $c]) {
+            $double = ($all[$b]->x - $all[$a]->x) * ($all[$c]->y - $all[$a]->y) - ($all[$b]->y - $all[$a]->y) * ($all[$c]->x - $all[$a]->x);
+            self::assertGreaterThan(0.0, $double);
+            $area += $double / 2;
+        }
+
+        // Треугольников 2n − 2 − (вершин на краю).
+        self::assertCount(2 * 29 - 2 - 4, $triangles);
+        self::assertEqualsWithDelta(2500.0, $area, 1e-6);
+    }
+
+    /**
+     * @param int[] $cells номера клеток по вершинам
+     *
+     * @return array<int, Point2D>
+     */
+    private static function getGrid(array $cells, int $row): array
+    {
+        return array_map(static fn (int $cell): Point2D => new Point2D(10 * ($cell % $row), 10 * intdiv($cell, $row)), array_values($cells));
     }
 
     public function testLowerWireHasAGap(): void

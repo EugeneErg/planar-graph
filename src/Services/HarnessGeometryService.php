@@ -84,6 +84,25 @@ final readonly class HarnessGeometryService
     }
 
     /**
+     * Наименьший радиус узла, у которого самая широкая трасса — в столько
+     * проводов.
+     */
+    public function getNodeRadius(int $widest, bool $isHub): float
+    {
+        $width = $widest * $this->pitch;
+
+        return $isHub ? $width * 1.3 + $this->vertexRadius : max($this->vertexRadius, $width * 0.65);
+    }
+
+    /**
+     * Сколько места от оси трассы до чужого узла.
+     */
+    public function getTrunkHalf(int $width): float
+    {
+        return $width * $this->pitch / 2 + self::GAP;
+    }
+
+    /**
      * Трассы и порядок проводов в них — слева направо, если смотреть
      * от младшего узла к старшему в осях SVG.
      *
@@ -216,8 +235,7 @@ final readonly class HarnessGeometryService
         }
 
         usort($trunks, static fn (array $a, array $b): int => $a[0] <=> $b[0]);
-        $widest = max([1, ...array_column($trunks, 1)]) * $this->pitch;
-        $radius = $isHub ? $widest * 1.3 + $this->vertexRadius : max($this->vertexRadius, $widest * 0.65);
+        $radius = $this->getNodeRadius(max([1, ...array_column($trunks, 1)]), $isHub);
 
         foreach ($trunks as $index => [$angle, $width]) {
             [$nextAngle, $nextWidth] = $trunks[($index + 1) % count($trunks)];
@@ -255,7 +273,7 @@ final readonly class HarnessGeometryService
 
             foreach ($bundles as [$a, $b, $edges]) {
                 if ($node !== $a && $node !== $b) {
-                    $need = $radii[$node] + count($edges) * $this->pitch / 2 + self::GAP;
+                    $need = $radii[$node] + $this->getTrunkHalf(count($edges));
                     $result = max($result, $need / max($this->geometry->distanceToSegment($place, $places[$a], $places[$b]), 1e-9));
                 }
             }
