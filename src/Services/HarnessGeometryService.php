@@ -15,8 +15,10 @@ use EugeneErg\Graphs\ValueObjects\Point2D;
  * В трассе провода лежат вплотную, в том порядке, в каком расходятся на её
  * концах. В развилке каждый провод — дуга, перпендикулярная её кругу. Это
  * прямые Лобачевского в круге: если концы двух дуг не чередуются, дуги не
- * пересекаются. А чередоваться концам не даёт порядок проводов, поэтому
- * пересечений нет по построению, а не по проверке.
+ * пересекаются, а если чередуются — пересекаются ровно раз. В плоском жгуте
+ * чередоваться концам не даёт порядок проводов, поэтому пересечений нет
+ * по построению, а не по проверке. У проводов в изоляции порядок подбирает
+ * `WireOrderService`, а у нижнего провода на пересечении остаётся разрыв.
  */
 final readonly class HarnessGeometryService
 {
@@ -27,12 +29,15 @@ final readonly class HarnessGeometryService
      * @param float $spacing длина средней трассы
      * @param float $pitch шаг проводов в трассе
      * @param float $vertexRadius радиус вершины
+     * @param float $wireWidth толщина провода
      */
     public function __construct(
         private GeometryService $geometry,
+        private WireOrderService $order,
         private float $spacing = 95.0,
         private float $pitch = 3.4,
         private float $vertexRadius = 13.0,
+        private float $wireWidth = 2.1,
     ) {
     }
 
@@ -74,6 +79,7 @@ final readonly class HarnessGeometryService
             array_values(array_map(static fn (array $bundle): array => $bundle[2], $bundles)),
             $trench,
             $wire,
+            $this->getBridges($harness, $bundles, $places, $radii),
         );
     }
 
@@ -117,7 +123,15 @@ final readonly class HarnessGeometryService
             $result[$key][2] = $edges;
         }
 
-        return $result;
+        $around = [];
+
+        foreach ($harness->rotation as $node => $others) {
+            $angles = array_map(fn (int $other): float => $this->getAngle($places[$node], $places[$other]), array_combine($others, $others));
+            asort($angles);
+            $around[$node] = array_keys($angles);
+        }
+
+        return $this->order->order($harness->routes, $result, $around);
     }
 
     /**
@@ -265,10 +279,8 @@ final readonly class HarnessGeometryService
 
         for ($i = 1; $i < count($route); $i++) {
             [$a, $b] = [$route[$i - 1], $route[$i]];
-            $offset = $this->getOffset($edge, $a, $b, $bundles);
-            $along = $this->getDirection($places[$a], $places[$b]);
-            $from = self::shift($places[$a], $along, sqrt($radii[$a] ** 2 - $offset ** 2), $offset);
-            $to = self::shift($places[$b], $along, -sqrt($radii[$b] ** 2 - $offset ** 2), $offset);
+            $from = $this->getGate($edge, $a, $b, $bundles, $places, $radii);
+            $to = $this->getGate($edge, $b, $a, $bundles, $places, $radii);
             // От вершины провода расходятся веером, в развилке — дугой.
             $result[] = $previous === null ? new WirePiece($from) : $this->getArc($places[$a], $radii[$a], $previous, $from);
             $result[] = new WirePiece($to);
@@ -278,6 +290,125 @@ final readonly class HarnessGeometryService
         $result[] = new WirePiece($places[$route[count($route) - 1]]);
 
         return $result;
+    }
+
+    /**
+     * Где провод выходит из круга узла в трассу к соседу.
+     *
+     * @param array<string, array{int, int, list<string>}> $bundles
+     * @param array<int, Point2D> $places
+     * @param array<int, float> $radii
+     */
+    private function getGate(string $edge, int $node, int $other, array $bundles, array $places, array $radii): Point2D
+    {
+        $offset = $this->getOffset($edge, $node, $other, $bundles);
+
+        return self::shift(
+            $places[$node],
+            $this->getDirection($places[$node], $places[$other]),
+            sqrt($radii[$node] ** 2 - $offset ** 2),
+            $offset,
+        );
+    }
+
+    /**
+     * Мостики: где провод проходит поверх другого. Сверху тот, что рисуется
+     * позже.
+     *
+     * Дуги развилки — прямые Лобачевского, а в модели Клейна это просто
+     * хорды с теми же концами: пересечение хорд сразу даёт пересечение дуг.
+     *
+     * @param array<string, array{int, int, list<string>}> $bundles
+     * @param array<int, Point2D> $places
+     * @param array<int, float> $radii
+     *
+     * @return array<string, list<array{Point2D, Point2D}>>
+     */
+    private function getBridges(Harness $harness, array $bundles, array $places, array $radii): array
+    {
+        $arcs = [];
+        $result = [];
+
+        foreach ($harness->routes as $edge => $route) {
+            for ($i = 1; $i < count($route) - 1; $i++) {
+                $node = $route[$i];
+                $arc = array_map(function (int $other) use ($edge, $node, $bundles, $places, $radii): Point2D {
+                    $gate = $this->getGate($edge, $node, $other, $bundles, $places, $radii);
+
+                    return new Point2D(($gate->x - $places[$node]->x) / $radii[$node], ($gate->y - $places[$node]->y) / $radii[$node]);
+                }, [$route[$i - 1], $route[$i + 1]]);
+
+                foreach ($arcs[$node] ?? [] as $lower) {
+                    $bridge = $this->getBridge($arc, $lower, $radii[$node]);
+
+                    if ($bridge !== null) {
+                        $result[$edge][] = array_map(static fn (Point2D $point): Point2D => new Point2D(
+                            $places[$node]->x + $point->x * $radii[$node],
+                            $places[$node]->y + $point->y * $radii[$node],
+                        ), $bridge);
+                    }
+                }
+
+                $arcs[$node][] = $arc;
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param array{Point2D, Point2D} $upper концы на круге радиуса 1
+     * @param array{Point2D, Point2D} $lower
+     *
+     * @return array{Point2D, Point2D}|null
+     */
+    private function getBridge(array $upper, array $lower, float $radius): ?array
+    {
+        [[$a, $b], [$c, $d]] = [$upper, $lower];
+        $u = new Point2D($b->x - $a->x, $b->y - $a->y);
+        $v = new Point2D($d->x - $c->x, $d->y - $c->y);
+        $w = new Point2D($c->x - $a->x, $c->y - $a->y);
+        $cross = $u->x * $v->y - $u->y * $v->x;
+
+        if (abs($cross) < 1e-12) {
+            return null;
+        }
+
+        $s = ($w->x * $v->y - $w->y * $v->x) / $cross;
+        $t = ($w->x * $u->y - $w->y * $u->x) / $cross;
+
+        if ($s <= 0 || $s >= 1 || $t <= 0 || $t >= 1) {
+            return null;
+        }
+
+        [$x, $y] = [$a->x + $s * $u->x, $a->y + $s * $u->y];
+        // Из модели Клейна в модель Пуанкаре.
+        $scale = 1 + sqrt(max(0.0, 1 - $x ** 2 - $y ** 2));
+        $point = new Point2D($x / $scale, $y / $scale);
+        $along = $this->getTangent($a, $b, $point);
+        $other = $this->getTangent($c, $d, $point);
+        // Чем острее угол, тем дольше провода идут друг по другу.
+        $sine = max(abs($along->x * $other->y - $along->y * $other->x), 0.3);
+        $half = 1.8 * $this->wireWidth / $sine / $radius;
+
+        return [self::shift($point, $along, -$half, 0.0), self::shift($point, $along, $half, 0.0)];
+    }
+
+    /**
+     * Куда идёт дуга между точками единичного круга в этой своей точке.
+     */
+    private function getTangent(Point2D $a, Point2D $b, Point2D $point): Point2D
+    {
+        $scale = 1 + $a->x * $b->x + $a->y * $b->y;
+
+        if ($scale < 1e-6) {
+            return $this->getDirection($a, $b);
+        }
+
+        $center = new Point2D(($a->x + $b->x) / $scale, ($a->y + $b->y) / $scale);
+        $radial = $this->getDirection($center, $point);
+
+        return new Point2D(-$radial->y, $radial->x);
     }
 
     /**
