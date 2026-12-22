@@ -212,7 +212,7 @@ final class BallInsideOutTest extends AbstractTestCase
     public function testSvgDrawsEveryVertexAndBothPartsOfEveryEdge(): void
     {
         $connections = self::getTriangleInTriangle();
-        $svg = self::factory()->ballInsideOut()->connectionsToSvg($connections, new ZeroSlice(), new OuterFace(self::FACE));
+        $svg = self::factory()->insideOut()->connectionsToSvg($connections, new ZeroSlice(), new OuterFace(self::FACE));
         $document = new DOMDocument();
         self::assertTrue($document->loadXML($svg));
         $xpath = new DOMXPath($document);
@@ -235,7 +235,7 @@ final class BallInsideOutTest extends AbstractTestCase
      */
     private function film(array $connections, array $face): BallFilm
     {
-        return self::$films[serialize([$connections, $face])] ??= self::factory()->ballInsideOutFrames()
+        return self::$films[serialize([$connections, $face])] ??= self::factory()->insideOutFrames()
             ->connectionsToFilm($connections, new ZeroSlice(), new OuterFace($face));
     }
 

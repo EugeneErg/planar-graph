@@ -5,7 +5,7 @@ declare(strict_types=1);
 /**
  * Выворачивание графа через выбранное поле.
  *
- *   php examples/inside-out.php Big1 7,13,14,8 > big1-inside-out.svg
+ *   php examples/inside-out.php Big1 12,13,19,18 > big1-inside-out.svg
  */
 
 use EugeneErg\Graphs\PlanarServiceFactory;
