@@ -57,6 +57,12 @@ final readonly class LayeredLayoutService
      *     масштаб любой. Тогда площадки стоят в том же порядке по обеим
      *     осям, а промежутки между ними раздвигаются, где дорожкам тесно.
      *     null — места выбирает первый слой
+     * @param float|null $pitch шаг дорожек в единицах `$places`. С ним
+     *     площадки стоят точно на своих местах, ничего не раздвигается,
+     *     и рисунок выходит в тех же единицах: площадка — квадрат в два
+     *     шага, оси дорожек — не ближе шага. Кому не хватило места, уходит
+     *     в следующий слой, поэтому способ — только `LayerRouting::Short`.
+     *     Все места должны попадать на сетку с этим шагом
      *
      * @throws Exception
      */
@@ -66,11 +72,58 @@ final readonly class LayeredLayoutService
         LayerRouting $routing = LayerRouting::Exact,
         int $reroutePasses = 0,
         ?array $places = null,
+        ?float $pitch = null,
     ): LayeredDrawing {
+        $drawing = $this->draw($connections, $slice, $routing, $reroutePasses, $places, $pitch);
+
+        if ($places === null || $places === [] || $pitch === null) {
+            return $drawing;
+        }
+
+        // Рисунок собран в шагах от угла — возвращается в единицы мест.
+        $corner = $this->getCorner($places);
+        $back = static fn (Point2D $point): Point2D => new Point2D($corner->x + $point->x * $pitch, $corner->y + $point->y * $pitch);
+
+        return new LayeredDrawing(
+            array_map($back, $drawing->vertexes),
+            array_map(static fn (array $pad): array => [$back($pad[0]), $back($pad[1])], $drawing->pads),
+            array_map(static fn (array $layer): array => array_map(
+                static fn (array $trace): array => array_map($back, $trace),
+                $layer,
+            ), $drawing->layers),
+        );
+    }
+
+    /**
+     * Рисунок в шагах сетки.
+     *
+     * @param array<int, array<int, true>> $connections
+     * @param array<int, Point2D>|null $places
+     *
+     * @throws Exception
+     */
+    private function draw(
+        array $connections,
+        SliceAggregate $slice,
+        LayerRouting $routing,
+        int $reroutePasses,
+        ?array $places,
+        ?float $pitch,
+    ): LayeredDrawing {
+        if ($pitch !== null && ($places === null || $routing !== LayerRouting::Short || ! ($pitch > 0))) {
+            throw new InvalidArgumentException(
+                'Шаг дорожек — положительное число, и он нужен только вместе с местами и способом LayerRouting::Short:'
+                .' когда места не сдвинуть, дорожкам может понадобиться лишний слой.',
+            );
+        }
+
         $layers = $this->layers->split($connections);
 
         if ($places !== null) {
-            return $this->drawAt($this->toBase($connections, $places), $layers, $routing, $reroutePasses);
+            $this->assertPlaces($connections, $places);
+            $base = new OrthogonalDrawing($pitch === null ? $this->spread($places) : $this->toSteps($places, $pitch), [], 0);
+
+            return $this->drawAt($base, $layers, $routing, $reroutePasses);
         }
 
         $base = $this->orthogonal->connectionsToDrawing($layers[0], $slice);
@@ -97,8 +150,9 @@ final readonly class LayeredLayoutService
         LayerRouting $routing = LayerRouting::Exact,
         int $reroutePasses = 0,
         ?array $places = null,
+        ?float $pitch = null,
     ): string {
-        return $this->svg->render($this->connectionsToDrawing($connections, $slice, $routing, $reroutePasses, $places));
+        return $this->svg->render($this->draw($connections, $slice, $routing, $reroutePasses, $places, $pitch));
     }
 
     /**
@@ -125,42 +179,116 @@ final readonly class LayeredLayoutService
     }
 
     /**
-     * Заданные места — на целую сетку: ближайшие площадки расходятся
-     * настолько, чтобы не касаться, вершины с одной координатой остаются
-     * на одной линии.
-     *
      * @param array<int, array<int, true>> $connections
      * @param array<int, Point2D> $places
      */
-    private function toBase(array $connections, array $places): OrthogonalDrawing
+    private function assertPlaces(array $connections, array $places): void
     {
         if (array_diff_key($connections, $places) !== [] || array_diff_key($places, $connections) !== []) {
             throw new InvalidArgumentException('Места нужны всем вершинам графа и только им.');
         }
 
-        $closest = INF;
+        if ($this->getClosest($places)[0] <= 0) {
+            throw new InvalidArgumentException('Две вершины стоят на одном месте.');
+        }
+    }
+
+    /**
+     * Самая близкая пара: расстояние по большей из осей и сами вершины.
+     *
+     * @param array<int, Point2D> $places
+     *
+     * @return array{float, int, int}
+     */
+    private function getClosest(array $places): array
+    {
+        $result = [INF, 0, 0];
 
         foreach ($places as $a => $first) {
             foreach ($places as $b => $second) {
                 if ($a < $b) {
-                    $closest = min($closest, max(abs($first->x - $second->x), abs($first->y - $second->y)));
+                    $result = min($result, [max(abs($first->x - $second->x), abs($first->y - $second->y)), $a, $b]);
                 }
             }
         }
 
-        if ($closest <= 0) {
-            throw new InvalidArgumentException('Две вершины стоят на одном месте.');
-        }
+        return $result;
+    }
 
+    /**
+     * Заданные места — на целую сетку: ближайшие площадки расходятся
+     * настолько, чтобы не касаться, вершины с одной координатой остаются
+     * на одной линии.
+     *
+     * @param array<int, Point2D> $places
+     *
+     * @return array<int, Point2D>
+     */
+    private function spread(array $places): array
+    {
+        [$closest] = $this->getClosest($places);
         // Округление сдвигает каждую не больше чем на половину клетки.
         $scale = is_infinite($closest) ? 1.0 : (self::SCALE + 1) / $closest;
-        $places = array_map(
+        ksort($places);
+
+        return array_map(
             static fn (Point2D $place): Point2D => new Point2D(round($place->x * $scale), round($place->y * $scale)),
             $places,
         );
-        ksort($places);
+    }
 
-        return new OrthogonalDrawing($places, [], 0);
+    /**
+     * Те же места в шагах от угла. Сдвигать их нельзя, поэтому место мимо
+     * сетки или площадки вплотную — ошибка, а не повод подвинуть.
+     *
+     * @param array<int, Point2D> $places
+     *
+     * @return array<int, Point2D>
+     */
+    private function toSteps(array $places, float $pitch): array
+    {
+        ksort($places);
+        $corner = $this->getCorner($places);
+        $result = [];
+
+        foreach ($places as $vertex => $place) {
+            [$x, $y] = [($place->x - $corner->x) / $pitch, ($place->y - $corner->y) / $pitch];
+            $result[$vertex] = new Point2D(round($x), round($y));
+
+            if (max(abs($x - $result[$vertex]->x), abs($y - $result[$vertex]->y)) > 1e-6) {
+                throw new InvalidArgumentException(sprintf(
+                    'Вершина %d стоит мимо сетки с шагом %s. Ближайшее место на сетке — (%s; %s).',
+                    $vertex,
+                    $pitch,
+                    round($corner->x + $result[$vertex]->x * $pitch, 6),
+                    round($corner->y + $result[$vertex]->y * $pitch, 6),
+                ));
+            }
+        }
+
+        [$closest, $a, $b] = $this->getClosest($result);
+
+        // Площадка — шаг в каждую сторону, и шаг между площадками.
+        if ($closest < 3) {
+            throw new InvalidArgumentException(sprintf(
+                'Площадки %d и %d стоят слишком близко: между ними должно быть не меньше трёх шагов по одной из осей.',
+                $a,
+                $b,
+            ));
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param array<int, Point2D> $places
+     */
+    private function getCorner(array $places): Point2D
+    {
+        return new Point2D(
+            min([INF, ...array_map(static fn (Point2D $place): float => $place->x, array_values($places))]),
+            min([INF, ...array_map(static fn (Point2D $place): float => $place->y, array_values($places))]),
+        );
     }
 
     /**

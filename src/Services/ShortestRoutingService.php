@@ -115,12 +115,22 @@ final readonly class ShortestRoutingService
      * Самый дешёвый путь от края площадки `$a` до края площадки `$b` по
      * свободным клеткам: шаг стоит единицу, излом — ещё `BEND`.
      *
+     * Поиск идёт к цели: в очереди цена вместе с остатком пути напрямую,
+     * меньше которого он не бывает.
+     *
      * @param array<string, true> $used
      *
      * @return list<array{int, int}>|null
      */
     private function findPath(RoutingGrid $grid, int $a, int $b, array $used): ?array
     {
+        if (! $this->isReachable($grid, $a, $b, $used)) {
+            return null;
+        }
+
+        [$low, $high] = $grid->pads[$b];
+        [$x0, $y0, $x1, $y1] = [(int) $low->x, (int) $low->y, (int) $high->x, (int) $high->y];
+        $rest = static fn (int $x, int $y): int => max($x0 - $x, 0, $x - $x1) + max($y0 - $y, 0, $y - $y1);
         $queue = new SplPriorityQueue();
         $queue->setExtractFlags(SplPriorityQueue::EXTR_DATA);
         $cost = [];
@@ -134,7 +144,7 @@ final readonly class ShortestRoutingService
 
             foreach (array_keys(self::DIRECTIONS) as $direction) {
                 $cost[$x.':'.$y.':'.$direction] = 0;
-                $queue->insert([$x, $y, $direction, 0], [0, $order--]);
+                $queue->insert([$x, $y, $direction, 0], [-$rest($x, $y), $order--]);
             }
         }
 
@@ -155,34 +165,89 @@ final readonly class ShortestRoutingService
             foreach (self::DIRECTIONS as $next => [$dx, $dy]) {
                 $nx = $x + $dx;
                 $ny = $y + $dy;
-                $cell = $nx.':'.$ny;
-
-                if (! $grid->contains($nx, $ny) || isset($used[$cell])) {
-                    continue;
-                }
-
-                $pad = $grid->owner($nx, $ny);
-
-                // Чужие площадки обходятся, по своей дорожка не идёт —
-                // она с неё только сходит.
-                if ($pad !== null && $pad !== $b) {
-                    continue;
-                }
-
                 $step = $spent + 1 + ($next === $direction ? 0 : self::BEND);
-                $key = $cell.':'.$next;
+                $key = $nx.':'.$ny.':'.$next;
 
-                if ($step >= ($cost[$key] ?? PHP_INT_MAX)) {
+                if ($step >= ($cost[$key] ?? PHP_INT_MAX) || ! $this->isFree($grid, $nx, $ny, $b, $used)) {
                     continue;
                 }
 
                 $cost[$key] = $step;
                 $previous[$key] = $state;
-                $queue->insert([$nx, $ny, $next, $step], [-$step, $order--]);
+                $queue->insert([$nx, $ny, $next, $step], [-$step - $rest($nx, $ny), $order--]);
             }
         }
 
         return null;
+    }
+
+    /**
+     * Есть ли путь вообще. Площадку обычно запирают вплотную, и если
+     * искать путь к запертой с другого конца, обойти придётся всё поле.
+     * Поэтому заливка идёт с обоих концов по очереди: кончится меньшая.
+     *
+     * @param array<string, true> $used
+     */
+    private function isReachable(RoutingGrid $grid, int $a, int $b, array $used): bool
+    {
+        $seen = [[], []];
+        $waves = [[], []];
+
+        foreach ([$a, $b] as $side => $from) {
+            foreach ($grid->rim($from) as [$x, $y]) {
+                if (! isset($used[$x.':'.$y])) {
+                    $seen[$side][$x.':'.$y] = true;
+                    $waves[$side][] = [$x, $y];
+                }
+            }
+        }
+
+        while (true) {
+            foreach ([[0, $b], [1, $a]] as [$side, $to]) {
+                $wave = [];
+
+                foreach ($waves[$side] as [$x, $y]) {
+                    foreach (self::DIRECTIONS as [$dx, $dy]) {
+                        [$nx, $ny] = [$x + $dx, $y + $dy];
+                        $cell = $nx.':'.$ny;
+
+                        if (isset($seen[$side][$cell]) || ! $this->isFree($grid, $nx, $ny, $to, $used)) {
+                            continue;
+                        }
+
+                        if (isset($seen[1 - $side][$cell]) || $grid->owner($nx, $ny) === $to) {
+                            return true;
+                        }
+
+                        $seen[$side][$cell] = true;
+                        $wave[] = [$nx, $ny];
+                    }
+                }
+
+                if ($wave === []) {
+                    return false;
+                }
+
+                $waves[$side] = $wave;
+            }
+        }
+    }
+
+    /**
+     * Можно ли дорожке на эту клетку. Чужие площадки обходятся, и по своей
+     * дорожка не идёт — она с неё только сходит.
+     *
+     * @param array<string, true> $used
+     */
+    private function isFree(RoutingGrid $grid, int $x, int $y, int $target, array $used): bool
+    {
+        if (isset($used[$x.':'.$y]) || ! $grid->contains($x, $y)) {
+            return false;
+        }
+
+        $pad = $grid->owner($x, $y);
+
+        return $pad === null || $pad === $target;
     }
 
     /**

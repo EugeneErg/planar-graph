@@ -234,6 +234,115 @@ final class LayeredLayoutServiceTest extends AbstractTestCase
     }
 
     /**
+     * С шагом дорожек площадки стоят ровно там, где указано, а рисунок —
+     * в тех же единицах.
+     *
+     * @param array<int, array<int, true>> $graph
+     */
+    #[DataProvider('getPinned')]
+    public function testPitchPinsThePads(array $graph, int $seed): void
+    {
+        $pitch = 0.25;
+        $places = self::getPinnedPlaces(array_keys($graph), $seed, $pitch);
+        $drawing = self::factory()->layered()->connectionsToDrawing(
+            $graph,
+            new SliceAggregate(new ZeroSlice()),
+            LayerRouting::Short,
+            places: $places,
+            pitch: $pitch,
+        );
+
+        foreach ($places as $vertex => $place) {
+            self::assertEqualsWithDelta($place, $drawing->vertexes[$vertex], 1e-9);
+            [$low, $high] = $drawing->pads[$vertex];
+            self::assertEqualsWithDelta([2 * $pitch, 2 * $pitch], [$high->x - $low->x, $high->y - $low->y], 1e-9);
+        }
+
+        self::assertValid($graph, $drawing, 0);
+
+        // Дорожки одного слоя не ближе шага.
+        foreach ($drawing->layers as $layer) {
+            foreach ($layer as $first => $trace) {
+                foreach ($layer as $second => $other) {
+                    for ($i = 1; $first < $second && $i < count($trace); $i++) {
+                        for ($j = 1; $j < count($other); $j++) {
+                            [$p, $q] = [self::low($trace[$i - 1], $trace[$i]), self::high($trace[$i - 1], $trace[$i])];
+                            [$r, $s] = [self::low($other[$j - 1], $other[$j]), self::high($other[$j - 1], $other[$j])];
+                            self::assertGreaterThan($pitch - 1e-9, max($r->x - $q->x, $p->x - $s->x, $r->y - $q->y, $p->y - $s->y));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * @return iterable<string, array{array<int, array<int, true>>, int}>
+     */
+    public static function getPinned(): iterable
+    {
+        yield 'Big1' => [self::getBig1(), 1];
+        yield 'K8' => [self::complete(8), 2];
+
+        for ($seed = 1; $seed <= 12; $seed++) {
+            $graphs = new RandomGraphs($seed);
+            yield 'seed '.$seed => [($seed % 2 === 0 ? $graphs->nonPlanar() : $graphs->planar())[1], $seed];
+        }
+    }
+
+    /**
+     * @param array<int, Point2D>|null $places
+     */
+    #[DataProvider('getWrongPitch')]
+    public function testWrongPitchIsRejected(?array $places, float $pitch, LayerRouting $routing, string $message): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage($message);
+        self::factory()->layered()->connectionsToDrawing(
+            [0 => [1 => true], 1 => [0 => true]],
+            new SliceAggregate(new ZeroSlice()),
+            $routing,
+            places: $places,
+            pitch: $pitch,
+        );
+    }
+
+    /**
+     * @return iterable<string, array{array<int, Point2D>|null, float, LayerRouting, string}>
+     */
+    public static function getWrongPitch(): iterable
+    {
+        yield 'мимо сетки' => [[new Point2D(0, 0), new Point2D(10.3, 0)], 0.5, LayerRouting::Short, 'Ближайшее место на сетке — (10.5; 0)'];
+        yield 'вплотную' => [[new Point2D(0, 0), new Point2D(1, 0)], 0.5, LayerRouting::Short, 'слишком близко'];
+        yield 'способ «точно»' => [[new Point2D(0, 0), new Point2D(10, 0)], 0.5, LayerRouting::Exact, 'LayerRouting::Short'];
+        yield 'без мест' => [null, 0.5, LayerRouting::Short, 'только вместе с местами'];
+        yield 'ноль' => [[new Point2D(0, 0), new Point2D(10, 0)], 0.0, LayerRouting::Short, 'положительное'];
+    }
+
+    /**
+     * Случайные места на сетке, не ближе четырёх шагов.
+     *
+     * @param int[] $vertexes
+     *
+     * @return array<int, Point2D>
+     */
+    private static function getPinnedPlaces(array $vertexes, int $seed, float $pitch): array
+    {
+        $random = new Randomizer(new Mt19937($seed));
+        $cells = array_slice($random->shuffleArray(range(0, 63)), 0, count($vertexes));
+        $result = [];
+
+        foreach (array_values($vertexes) as $number => $vertex) {
+            $result[$vertex] = new Point2D(
+                -3.1 + $pitch * (6 * ($cells[$number] % 8) + $random->getInt(0, 2)),
+                7.7 + $pitch * (6 * intdiv($cells[$number], 8) + $random->getInt(0, 2)),
+            );
+        }
+
+        return $result;
+    }
+
+    /**
      * @param int[] $vertexes
      *
      * @return array<int, Point2D>
