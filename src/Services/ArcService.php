@@ -35,7 +35,8 @@ final readonly class ArcService
     {
         $state = new ArcBuild($outerEdge, $edges);
 
-        while (($graph = $state->nextGraph()) !== null) {
+        // У точки и отрезка внутренних граней нет: раскладывать нечего.
+        while ($edges !== [] && ($graph = $state->nextGraph()) !== null) {
             do {
                 $found = 0;
                 /** @var Edge[] $nextEdges */
@@ -237,7 +238,9 @@ final readonly class ArcService
         }
 
         if ($decisions === []) {
-            if (count($nextEdges) > 2) {
+            // Когда всё легло, остаётся одна грань — та, что и есть граница.
+            // Иначе какая-то грань потерялась или застряла.
+            if (count($nextEdges) !== 1) {
                 throw new LogicException('Грани не ложатся и отложить нечего.');
             }
 

@@ -40,6 +40,10 @@ final class TroubleTree
         $this->level = max($leftChild->level ?? -1, $rightChild->level ?? -1) + 1;
     }
 
+    /**
+     * Номера в списке остаются подряд: по номеру берётся срез «всё, что
+     * легло после» (`ArcService::getParentTrees`), и с дырой он терял поле.
+     */
     public function removeLeftParent(self $parent): void
     {
         foreach ($this->leftParents as $pos1 => $parents) {
@@ -47,7 +51,8 @@ final class TroubleTree
             $pos2 = array_search($parent, $parents, true);
 
             if ($pos2 !== false) {
-                unset($this->leftParents[$pos1][$pos2]);
+                unset($parents[$pos2]);
+                $this->leftParents[$pos1] = array_values($parents);
             }
         }
     }
