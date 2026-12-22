@@ -58,24 +58,6 @@ final class LayeredLayoutServiceTest extends AbstractTestCase
     }
 
     /**
-     * Переразводка выключена по умолчанию, но включается и рисунок
-     * остаётся верным.
-     */
-    public function testRerouteIsAnOption(): void
-    {
-        $graph = self::complete(8);
-        $drawing = self::factory()->layered()->connectionsToDrawing(
-            $graph,
-            new SliceAggregate(new ZeroSlice()),
-            LayerRouting::Exact,
-            reroutePasses: 2,
-        );
-
-        self::assertCount(2, $drawing->layers);
-        self::assertValid($graph, $drawing);
-    }
-
-    /**
      * Остов слоя растёт по настоящему пути дорожек, поэтому неудачных
      * исходов больше нет: K12 с разных срезов выходит длиной до 5000,
      * а раньше доходил до 11109.
@@ -288,6 +270,102 @@ final class LayeredLayoutServiceTest extends AbstractTestCase
             $graphs = new RandomGraphs($seed);
             yield 'seed '.$seed => [($seed % 2 === 0 ? $graphs->nonPlanar() : $graphs->planar())[1], $seed];
         }
+    }
+
+    /**
+     * Плата датчика: экран (5) и процессор (0) стоят рядом, между ними пусто,
+     * а кнопки (6) держатся только на них двоих. Раньше укладка клала кнопки
+     * между ними, и дорожка обходила их кругом, а остальные обвивали плату
+     * по спирали: вся длина была в 3,3 раза больше расстояний между
+     * площадками.
+     */
+    public function testTracesDoNotWindAroundForTheOrder(): void
+    {
+        [$graph, $places] = self::getSensor();
+        $drawing = self::factory()->layered()->connectionsToDrawing($graph, new SliceAggregate(new ZeroSlice()), places: $places);
+
+        self::assertValid($graph, $drawing, 0);
+        self::assertCount(2, $drawing->layers);
+        self::assertLessThan(1.35, self::getDetour($drawing));
+        self::assertLessThan(1.25, self::getDetour($drawing, '0-5'));
+    }
+
+    /**
+     * Чем дешевле слой, тем их больше и тем короче дорожки.
+     */
+    public function testLayersCanBePaidForShorterTraces(): void
+    {
+        $graph = self::complete(8);
+        $places = array_map(static fn (int $vertex): Point2D => new Point2D($vertex % 4, -intdiv($vertex, 4)), range(0, 7));
+        $layered = self::factory()->layered();
+        $few = $layered->connectionsToDrawing($graph, new SliceAggregate(new ZeroSlice()), places: $places);
+        $many = $layered->connectionsToDrawing($graph, new SliceAggregate(new ZeroSlice()), places: $places, layerPrice: 0.1);
+
+        self::assertCount(2, $few->layers);
+        self::assertGreaterThan(2, count($many->layers));
+        self::assertLessThan(self::getDetour($few), self::getDetour($many));
+        self::assertValid($graph, $many, 0);
+    }
+
+    #[DataProvider('getWrongPrices')]
+    public function testWrongLayerPriceIsRejected(float $price, LayerRouting $routing): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Цена слоя');
+        self::factory()->layered()->connectionsToDrawing(self::complete(4), new SliceAggregate(new ZeroSlice()), $routing, layerPrice: $price);
+    }
+
+    /**
+     * @return iterable<string, array{float, LayerRouting}>
+     */
+    public static function getWrongPrices(): iterable
+    {
+        yield 'меньше нуля' => [-0.1, LayerRouting::Exact];
+        yield 'не число' => [NAN, LayerRouting::Exact];
+        yield 'способ «коротко»' => [0.5, LayerRouting::Short];
+    }
+
+    /**
+     * Во сколько раз дорожки длиннее расстояний между их площадками.
+     */
+    private static function getDetour(LayeredDrawing $drawing, ?string $only = null): float
+    {
+        $length = $direct = 0.0;
+
+        foreach (array_merge(...$drawing->layers) as $key => $points) {
+            if ($only !== null && $key !== $only) {
+                continue;
+            }
+
+            [$a, $b] = array_map(intval(...), explode('-', $key));
+            [[$lowA, $highA], [$lowB, $highB]] = [$drawing->pads[$a], $drawing->pads[$b]];
+            $direct += max(0, $lowB->x - $highA->x, $lowA->x - $highB->x) + max(0, $lowB->y - $highA->y, $lowA->y - $highB->y);
+
+            for ($i = 1; $i < count($points); $i++) {
+                $length += abs($points[$i]->x - $points[$i - 1]->x) + abs($points[$i]->y - $points[$i - 1]->y);
+            }
+        }
+
+        return $length / $direct;
+    }
+
+    /**
+     * @return array{array<int, array<int, true>>, array<int, Point2D>}
+     */
+    private static function getSensor(): array
+    {
+        $graph = [];
+
+        foreach ([
+            [0, 1], [0, 2], [0, 3], [0, 4], [0, 5], [0, 6], [0, 7], [0, 8], [1, 2], [2, 3], [2, 4], [2, 5],
+            [2, 7], [2, 8], [2, 9], [0, 9], [1, 3], [4, 8], [5, 6], [1, 7], [3, 7], [5, 9], [1, 5],
+        ] as [$a, $b]) {
+            $graph[$a][$b] = $graph[$b][$a] = true;
+        }
+
+        return [$graph, array_map(static fn (array $place): Point2D => new Point2D($place[0], -$place[1]), [
+            [33, 24], [54, 11], [12, 24], [33, 6], [12, 42], [54, 40], [33, 43], [64, 24], [6, 9], [20, 13],
+        ])];
     }
 
     /**

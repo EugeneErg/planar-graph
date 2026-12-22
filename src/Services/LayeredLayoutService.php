@@ -41,6 +41,7 @@ final readonly class LayeredLayoutService
         private PlanarService $planar,
         private ShortestRoutingService $shortest,
         private TopologicalRoutingService $topology,
+        private FreeRoutingService $free,
         private SketchGeometryService $sketchGeometry,
         private TraceStraighteningService $straightening,
         private LayeredSvgService $svg,
@@ -49,10 +50,6 @@ final readonly class LayeredLayoutService
 
     /**
      * @param array<int, array<int, true>> $connections
-     * @param int $reroutePasses для `Exact`: сколько раз переразводить
-     *     дорожки слоя (`TopologicalRoutingService::route`). Каждый проход
-     *     примерно удваивает время, а на полных графах сокращает дорожки
-     *     на несколько процентов; где-то разница может быть заметнее
      * @param array<int, Point2D>|null $places места всех вершин, ось y вверх,
      *     масштаб любой. Тогда площадки стоят в том же порядке по обеим
      *     осям, а промежутки между ними раздвигаются, где дорожкам тесно.
@@ -63,6 +60,10 @@ final readonly class LayeredLayoutService
      *     шага, оси дорожек — не ближе шага. Кому не хватило места, уходит
      *     в следующий слой, поэтому способ — только `LayerRouting::Short`.
      *     Все места должны попадать на сетку с этим шагом
+     * @param float $layerPrice для `Exact`: сколько длины должен сберечь
+     *     лишний слой, в долях суммы расстояний между соединёнными
+     *     площадками. INF — слоёв не больше, чем при разборе; чем меньше
+     *     число, тем охотнее добавляются слои и тем короче дорожки
      *
      * @throws Exception
      */
@@ -70,11 +71,11 @@ final readonly class LayeredLayoutService
         array $connections,
         SliceAggregate $slice,
         LayerRouting $routing = LayerRouting::Exact,
-        int $reroutePasses = 0,
         ?array $places = null,
         ?float $pitch = null,
+        float $layerPrice = INF,
     ): LayeredDrawing {
-        $drawing = $this->draw($connections, $slice, $routing, $reroutePasses, $places, $pitch);
+        $drawing = $this->draw($connections, $slice, $routing, $places, $pitch, $layerPrice);
 
         if ($places === null || $places === [] || $pitch === null) {
             return $drawing;
@@ -106,14 +107,21 @@ final readonly class LayeredLayoutService
         array $connections,
         SliceAggregate $slice,
         LayerRouting $routing,
-        int $reroutePasses,
         ?array $places,
         ?float $pitch,
+        float $layerPrice,
     ): LayeredDrawing {
         if ($pitch !== null && ($places === null || $routing !== LayerRouting::Short || ! ($pitch > 0))) {
             throw new InvalidArgumentException(
                 'Шаг дорожек — положительное число, и он нужен только вместе с местами и способом LayerRouting::Short:'
                 .' когда места не сдвинуть, дорожкам может понадобиться лишний слой.',
+            );
+        }
+
+        if (! ($layerPrice >= 0) || ($layerPrice < INF && $routing === LayerRouting::Short)) {
+            throw new InvalidArgumentException(
+                'Цена слоя — неотрицательное число, и она нужна только способу LayerRouting::Exact:'
+                .' «коротко» добавляет слои сам, когда не хватает места.',
             );
         }
 
@@ -123,7 +131,7 @@ final readonly class LayeredLayoutService
             $this->assertPlaces($connections, $places);
             $base = new OrthogonalDrawing($pitch === null ? $this->spread($places) : $this->toSteps($places, $pitch), [], 0);
 
-            return $this->drawAt($base, $layers, $routing, $reroutePasses);
+            return $this->drawAt($base, $layers, $routing, $layerPrice);
         }
 
         $base = $this->orthogonal->connectionsToDrawing($layers[0], $slice);
@@ -135,7 +143,7 @@ final readonly class LayeredLayoutService
             return $this->straightening->straighten($this->toDrawing($grid, $this->shortest->route($grid, $upper)));
         }
 
-        return $this->straightening->straighten($this->routeExact($base, self::SCALE, $upper, $reroutePasses));
+        return $this->straightening->straighten($this->routeExact($base, self::SCALE, $upper, $layerPrice));
     }
 
     /**
@@ -148,11 +156,11 @@ final readonly class LayeredLayoutService
         array $connections,
         SliceAggregate $slice,
         LayerRouting $routing = LayerRouting::Exact,
-        int $reroutePasses = 0,
         ?array $places = null,
         ?float $pitch = null,
+        float $layerPrice = INF,
     ): string {
-        return $this->svg->render($this->draw($connections, $slice, $routing, $reroutePasses, $places, $pitch));
+        return $this->svg->render($this->draw($connections, $slice, $routing, $places, $pitch, $layerPrice));
     }
 
     /**
@@ -163,13 +171,13 @@ final readonly class LayeredLayoutService
      *
      * @throws Exception
      */
-    private function drawAt(OrthogonalDrawing $base, array $layers, LayerRouting $routing, int $reroutePasses): LayeredDrawing
+    private function drawAt(OrthogonalDrawing $base, array $layers, LayerRouting $routing, float $layerPrice): LayeredDrawing
     {
         if ($routing === LayerRouting::Short) {
             $grid = new RoutingGrid($base, 1);
             $drawing = $this->toDrawing($grid, $this->shortest->route($grid, $layers));
         } else {
-            $drawing = $this->routeExact($base, 1, $layers, $reroutePasses);
+            $drawing = $this->routeExact($base, 1, $layers, $layerPrice);
         }
 
         // Своего ортогонального слоя здесь нет, и спереди он пуст.
@@ -295,7 +303,8 @@ final readonly class LayeredLayoutService
      * Каждый верхний слой — по своей укладке: сначала топологический
      * эскиз (`TopologicalRoutingService`) — с какой стороны каких площадок
      * идёт каждая дорожка, — потом геометрия по нему
-     * (`SketchGeometryService`). Каждый слой раздвигает линии сетки
+     * (`SketchGeometryService`). Между ними дорожки перекладываются без
+     * оглядки на укладку (`FreeRoutingService`). Каждый слой раздвигает линии сетки
      * по-своему; общие линии стоят так, чтобы хватило всем, и каждый слой
      * растягивается до них — равномерно внутри промежутков, поэтому порядок
      * и прямые углы не меняются ни у одного слоя.
@@ -304,13 +313,11 @@ final readonly class LayeredLayoutService
      *
      * @throws Exception
      */
-    private function routeExact(OrthogonalDrawing $base, int $scale, array $upper, int $reroutePasses): LayeredDrawing
+    private function routeExact(OrthogonalDrawing $base, int $scale, array $upper, float $layerPrice): LayeredDrawing
     {
         $grid = new RoutingGrid($base, $scale);
         $frame = array_map(floatval(...), $grid->bounds());
-        $layouts = [];
-        $sketchXs = [];
-        $sketchYs = [];
+        $sketches = [];
 
         foreach ($upper as $layer) {
             if (array_filter($layer) === []) {
@@ -320,8 +327,8 @@ final readonly class LayeredLayoutService
             [$rotation, $edges, $extra] = $this->getPlan($layer, $base->vertexes);
             $sketch = new RoutingSketch($grid->pads, $frame);
             $mirrored = new RoutingSketch($grid->pads, $frame);
-            $this->topology->route($sketch, $rotation, $edges, false, $reroutePasses);
-            $this->topology->route($mirrored, $rotation, $edges, true, $reroutePasses);
+            $this->topology->route($sketch, $rotation, $edges, false);
+            $this->topology->route($mirrored, $rotation, $edges, true);
 
             // У самой большой ветви слоя два положения — берётся то, при
             // котором дорожки короче.
@@ -329,15 +336,22 @@ final readonly class LayeredLayoutService
                 $sketch = $mirrored;
             }
 
-            [$xs, $ys, $traces] = $this->sketchGeometry->layout($sketch);
-            $layouts[] = [$xs, $ys, $traces, $extra];
-            $sketchXs = $sketch->xs;
-            $sketchYs = $sketch->ys;
+            // Связки между кусками слоя нужны были только как стены.
+            foreach ($extra as [$a, $b]) {
+                $sketch->removeTrace($a.':'.$b);
+            }
+
+            $sketches[] = $sketch;
         }
 
-        if ($layouts === []) {
+        if ($sketches === []) {
             return $this->toDrawing($grid, []);
         }
+
+        $sketches = $this->free->shorten($sketches, new RoutingSketch($grid->pads, $frame), $layerPrice);
+        $sketchXs = $sketches[0]->xs;
+        $sketchYs = $sketches[0]->ys;
+        $layouts = array_map($this->sketchGeometry->layout(...), $sketches);
 
         // Линии сетки у всех слоёв общие; промежуток между соседними — самый
         // широкий из нужных слоям, и первому слою тоже.
@@ -349,16 +363,11 @@ final readonly class LayeredLayoutService
         );
         $routed = [];
 
-        foreach ($layouts as [$xs, $ys, $traces, $extra]) {
+        foreach ($layouts as [$xs, $ys, $traces]) {
             $layer = [];
 
             foreach ($traces as $key => $points) {
                 [$a, $b] = array_map(intval(...), explode(':', $key));
-
-                // Связки между кусками слоя нужны были только как стены.
-                if (isset($extra[min($a, $b).'-'.max($a, $b)])) {
-                    continue;
-                }
 
                 $mapped = array_map(fn (Point2D $point): Point2D => new Point2D(
                     $this->map($point->x, $xs, $globalXs),
@@ -433,7 +442,7 @@ final readonly class LayeredLayoutService
      * @param array<int, array<int, true>> $layer
      * @param array<int, Point2D> $positions где стоят площадки
      *
-     * @return array{array<int, list<int>>, list<array{int, int}>, array<string, true>} укладка, рёбра, вспомогательные рёбра
+     * @return array{array<int, list<int>>, list<array{int, int}>, list<array{int, int}>} укладка, рёбра, вспомогательные рёбра
      *
      * @throws Exception
      */
@@ -462,7 +471,7 @@ final readonly class LayeredLayoutService
             [$a, $b] = $best ?? [$joined[0], $component[0]];
             $graph[$a][$b] = true;
             $graph[$b][$a] = true;
-            $extra[min($a, $b).'-'.max($a, $b)] = true;
+            $extra[] = [min($a, $b), max($a, $b)];
             array_push($joined, ...$component);
         }
 

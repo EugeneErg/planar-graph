@@ -125,11 +125,6 @@ final class LooseEmbedding
         }
     }
 
-    public function erase(int $a, int $b, int $exitA, int $exitB): void
-    {
-        unset($this->exits[$a][$exitA], $this->exits[$b][$exitB]);
-    }
-
     private function countDrawn(int $vertex, int $branch): int
     {
         return count(array_filter(

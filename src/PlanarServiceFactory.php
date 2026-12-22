@@ -21,6 +21,7 @@ use EugeneErg\Graphs\Services\EvenRelaxation;
 use EugeneErg\Graphs\Services\EyeFigureService;
 use EugeneErg\Graphs\Services\FieldOrderService;
 use EugeneErg\Graphs\Services\FrameService;
+use EugeneErg\Graphs\Services\FreeRoutingService;
 use EugeneErg\Graphs\Services\GeometryService;
 use EugeneErg\Graphs\Services\GraphService;
 use EugeneErg\Graphs\Services\HarnessGeometryService;
@@ -47,6 +48,7 @@ use EugeneErg\Graphs\Services\ScriptService;
 use EugeneErg\Graphs\Services\ShortestRoutingService;
 use EugeneErg\Graphs\Services\ShiftService;
 use EugeneErg\Graphs\Services\SketchGeometryService;
+use EugeneErg\Graphs\Services\SketchPathService;
 use EugeneErg\Graphs\Services\StoryService;
 use EugeneErg\Graphs\Services\SvgService;
 use EugeneErg\Graphs\Services\TopologicalRoutingService;
@@ -158,12 +160,15 @@ final class PlanarServiceFactory
      */
     public function layered(): LayeredLayoutService
     {
+        $paths = new SketchPathService();
+
         return new LayeredLayoutService(
             $this->layers(),
             $this->orthogonal(),
             $this->create(),
             new ShortestRoutingService(),
-            new TopologicalRoutingService($this->graph(), new TreeService($this->canvas(), $this->graph())),
+            new TopologicalRoutingService($this->graph(), new TreeService($this->canvas(), $this->graph()), $paths),
+            new FreeRoutingService($paths),
             new SketchGeometryService(new OrthogonalCompactionService()),
             new TraceStraighteningService(),
             new LayeredSvgService(),
