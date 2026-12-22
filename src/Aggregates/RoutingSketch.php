@@ -52,6 +52,9 @@ final class RoutingSketch
     /** @var array<string, list<int>> дорожка => пересечения от начала к концу */
     private array $traces = [];
 
+    /** @var array<string, array<string, array{int, Point2D}>> клетка => щели её края; пока клетка не изменилась */
+    private array $regions = [];
+
     private int $next = 0;
 
     /**
@@ -170,81 +173,60 @@ final class RoutingSketch
         return $this->crossings[$side] ?? [];
     }
 
-    public function traceOf(int $crossing): string
-    {
-        return $this->crossing[$crossing][0];
-    }
-
     /**
-     * Щели края по обходу (площадки или клетки): «сторона:номер» по порядку.
+     * Щели края клетки по обходу: в какой области клетки каждая и где она.
+     * Области делят хорды: щели одной области видны друг другу.
      *
-     * @param list<array{string, bool}> $rim
+     * Хорды не пересекаются, поэтому область находится одним проходом
+     * по краю: начало хорды открывает новую, её конец возвращает прежнюю.
      *
-     * @return list<string>
+     * @return array<string, array{int, Point2D}>
      */
-    public function gaps(array $rim): array
+    public function getRegions(int $i, int $j): array
     {
-        $gaps = [];
+        $cell = $i.':'.$j;
 
-        foreach ($rim as [$side, $forward]) {
-            $count = count($this->crossings[$side] ?? []);
+        if (isset($this->regions[$cell])) {
+            return $this->regions[$cell];
+        }
+
+        $isEnd = [];
+
+        foreach ($this->chords[$cell] ?? [] as [$p, $q]) {
+            $isEnd[$p] = $q;
+            $isEnd[$q] = $p;
+        }
+
+        $result = [];
+        $region = 0;
+        $last = 0;
+        $outside = [];
+
+        foreach ($this->cellRim($i, $j) as [$side, $forward]) {
+            $crossings = $this->crossings[$side] ?? [];
+            $count = count($crossings);
 
             for ($step = 0; $step <= $count; $step++) {
-                $gaps[] = $side.':'.($forward ? $step : $count - $step);
+                $index = $forward ? $step : $count - $step;
+                $gap = $side.':'.$index;
+                $result[$gap] = [$region, $this->gapPoint($gap)];
+
+                if ($step === $count) {
+                    break;
+                }
+
+                $crossing = $crossings[$forward ? $index : $index - 1];
+
+                if (isset($outside[$crossing])) {
+                    $region = $outside[$crossing];
+                } elseif (isset($isEnd[$crossing])) {
+                    $outside[$isEnd[$crossing]] = $region;
+                    $region = ++$last;
+                }
             }
         }
 
-        return $gaps;
-    }
-
-    /**
-     * Пересечения края по обходу: [пересечение, его место в списке щелей]
-     * — пересечение стоит между щелью с этим номером и следующей.
-     *
-     * @param list<array{string, bool}> $rim
-     *
-     * @return list<int>
-     */
-    public function rimCrossings(array $rim): array
-    {
-        $result = [];
-
-        foreach ($rim as [$side, $forward]) {
-            $list = $this->crossings[$side] ?? [];
-            array_push($result, ...($forward ? $list : array_reverse($list)));
-        }
-
-        return $result;
-    }
-
-    /**
-     * Лежат ли две щели края клетки в одной её области: ни одна хорда
-     * клетки их не разделяет.
-     */
-    public function sameRegion(int $i, int $j, string $a, string $b): bool
-    {
-        $chords = $this->chords[$i.':'.$j] ?? [];
-
-        if ($chords === []) {
-            return true;
-        }
-
-        $position = $this->getPositions($i, $j);
-        $gapA = $position['g'][$a];
-        $gapB = $position['g'][$b];
-
-        foreach ($chords as [$p, $q]) {
-            $from = min($position['c'][$p], $position['c'][$q]);
-            $to = max($position['c'][$p], $position['c'][$q]);
-
-            // Хорда между пересечениями «from» и «to»: щель внутри дуги,
-            // если она после «from» и не после «to».
-            if (($gapA > $from && $gapA <= $to) !== ($gapB > $from && $gapB <= $to)) {
-                return false;
-            }
-        }
-
-        return true;
+        return $this->regions[$cell] = $result;
     }
 
     /**
@@ -286,6 +268,21 @@ final class RoutingSketch
         }
 
         $this->traces[$trace] = $ids;
+        $this->forget($ids);
+    }
+
+    /**
+     * Клетки по обе стороны этих пересечений изменились.
+     *
+     * @param list<int> $crossings
+     */
+    private function forget(array $crossings): void
+    {
+        foreach ($crossings as $crossing) {
+            foreach (array_filter($this->sideCells($this->crossing[$crossing][1])) as [$i, $j]) {
+                unset($this->regions[$i.':'.$j]);
+            }
+        }
     }
 
     /**
@@ -314,6 +311,7 @@ final class RoutingSketch
     public function removeTrace(string $trace): void
     {
         $ids = $this->traces[$trace] ?? [];
+        $this->forget($ids);
 
         for ($k = 0; $k + 1 < count($ids); $k++) {
             $pair = $ids[$k].':'.$ids[$k + 1];
@@ -370,11 +368,30 @@ final class RoutingSketch
     }
 
     /**
-     * Середина клетки.
+     * От точки до площадки напрямую: короче пути по эскизу не бывает.
      */
-    public function cellCenter(int $i, int $j): Point2D
+    public function distanceToPad(Point2D $point, int $pad): float
     {
-        return new Point2D(($this->xs[$i] + $this->xs[$i + 1]) / 2, ($this->ys[$j] + $this->ys[$j + 1]) / 2);
+        [$i0, $j0, $i1, $j1] = $this->padCells[$pad];
+
+        return hypot(
+            max($this->xs[$i0] - $point->x, 0.0, $point->x - $this->xs[$i1 + 1]),
+            max($this->ys[$j0] - $point->y, 0.0, $point->y - $this->ys[$j1 + 1]),
+        );
+    }
+
+    /**
+     * От края одной площадки до края другой напрямую.
+     */
+    public function padDistance(int $a, int $b): float
+    {
+        [$ai0, $aj0, $ai1, $aj1] = $this->padCells[$a];
+        [$bi0, $bj0, $bi1, $bj1] = $this->padCells[$b];
+
+        return hypot(
+            max($this->xs[$bi0] - $this->xs[$ai1 + 1], 0.0, $this->xs[$ai0] - $this->xs[$bi1 + 1]),
+            max($this->ys[$bj0] - $this->ys[$aj1 + 1], 0.0, $this->ys[$aj0] - $this->ys[$bj1 + 1]),
+        );
     }
 
     /**
@@ -406,38 +423,5 @@ final class RoutingSketch
         return $kind === 'h'
             ? new Point2D($this->xs[$i] + $t * ($this->xs[$i + 1] - $this->xs[$i]), $this->ys[$j])
             : new Point2D($this->xs[$i], $this->ys[$j] + $t * ($this->ys[$j + 1] - $this->ys[$j]));
-    }
-
-    /**
-     * Места пересечений и щелей края клетки по обходу: пересечение с
-     * номером k стоит между щелями k и k + 1.
-     *
-     * @return array{c: array<int, int>, g: array<string, int>}
-     */
-    private function getPositions(int $i, int $j): array
-    {
-        $crossings = [];
-        $gaps = [];
-        $position = 0;
-
-        foreach ($this->cellRim($i, $j) as [$side, $forward]) {
-            $list = $this->crossings[$side] ?? [];
-            $count = count($list);
-            $ordered = $forward ? $list : array_reverse($list);
-
-            for ($step = 0; $step <= $count; $step++) {
-                $gaps[$side.':'.($forward ? $step : $count - $step)] = $position;
-
-                if ($step < $count) {
-                    $crossings[$ordered[$step]] = $position;
-                    $position++;
-                }
-            }
-
-            // Угол клетки: щель стороны кончается, следующая начинается —
-            // это одно и то же место края, между ними пересечений нет.
-        }
-
-        return ['c' => $crossings, 'g' => $gaps];
     }
 }

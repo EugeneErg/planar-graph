@@ -103,6 +103,11 @@ final readonly class TopologicalRoutingService
     /**
      * Проложить остов, каждый раз беря самую короткую из возможных дорожек.
      *
+     * Искать заново пути всех рёбер после каждой дорожки не нужно. Новая
+     * дорожка только мешает остальным, поэтому прежняя цена пути — оценка
+     * снизу, а сам путь верен, пока она его не задела. Ищется путь лишь
+     * у того ребра, чья оценка сейчас наименьшая.
+     *
      * @param list<array{int, int}> $edges
      *
      * @return array<int, array{int, int}> рёбра, не вошедшие в остов
@@ -110,33 +115,85 @@ final readonly class TopologicalRoutingService
     private function routeTree(RoutingSketch $sketch, LooseEmbedding $embedding, array $edges): array
     {
         $part = [];
+        $bounds = [];
+        $routes = [];
 
-        foreach ($edges as [$a, $b]) {
+        foreach ($edges as $key => [$a, $b]) {
             $part[$a] = $a;
             $part[$b] = $b;
+            $bounds[$key] = $sketch->padDistance($a, $b);
         }
 
-        while (true) {
-            $best = null;
+        while ($bounds !== []) {
+            $key = array_search(min($bounds), $bounds, true);
+            [$a, $b] = $edges[$key];
 
-            foreach ($edges as $key => [$a, $b]) {
-                if ($part[$a] !== $part[$b]) {
-                    $route = $this->findRoute($sketch, $embedding, $a, $b, $best[0]['cost'] ?? INF);
-                    $best = $route === null ? $best : [$route, $key];
+            if ($part[$a] === $part[$b]) {
+                unset($bounds[$key], $routes[$key]);
+
+                continue;
+            }
+
+            if (! isset($routes[$key])) {
+                $route = $this->findRoute($sketch, $embedding, $a, $b);
+
+                // Между кусками остова путь есть всегда: областей он не
+                // замыкает.
+                if ($route === null) {
+                    throw new LogicException(sprintf('Эскиз: ребру остова %d-%d не нашлось пути.', $a, $b));
+                }
+
+                $routes[$key] = $route;
+                $bounds[$key] = max($bounds[$key], $route['cost']);
+
+                continue;
+            }
+
+            $route = $routes[$key];
+            unset($edges[$key], $bounds[$key], $routes[$key]);
+            $sides = $this->getCrossedSides($route['path']);
+            $settles = $route['mirrored'] !== null && ! $embedding->isSettled($a, $b);
+            $this->place($sketch, $embedding, $a, $b, $route);
+
+            foreach ($routes as $other => $stale) {
+                // Изменились выходы у общей площадки, решилось зеркало
+                // общей ветви или задета клетка на пути.
+                if (array_intersect([$a, $b], $edges[$other]) !== []
+                    || ($settles && $embedding->isSameBranch([$a, $b], $edges[$other]))
+                    || array_intersect_key($sides, $this->getCrossedSides($stale['path'], $sketch)) !== []
+                ) {
+                    unset($routes[$other]);
                 }
             }
 
-            if ($best === null) {
-                return $edges;
-            }
-
-            [$route, $key] = $best;
-            [$a, $b] = $edges[$key];
-            unset($edges[$key]);
-            $this->place($sketch, $embedding, $a, $b, $route);
             [$from, $to] = [$part[$a], $part[$b]];
             $part = array_map(static fn (int $root): int => $root === $from ? $to : $root, $part);
         }
+
+        return $edges;
+    }
+
+    /**
+     * Стороны, которые путь пересекает, а с эскизом — все стороны клеток,
+     * по которым он идёт: пересечение любой из них меняет эту клетку.
+     *
+     * @param list<array{string, array{int, int}|null}> $path
+     *
+     * @return array<string, true>
+     */
+    private function getCrossedSides(array $path, ?RoutingSketch $sketch = null): array
+    {
+        $result = [];
+
+        foreach ($path as [$gap, $cell]) {
+            $result[$this->sideOf($gap)] = true;
+
+            foreach ($sketch !== null && $cell !== null ? $sketch->cellRim(...$cell) : [] as [$side]) {
+                $result[$side] = true;
+            }
+        }
+
+        return $result;
     }
 
     /**
@@ -250,7 +307,7 @@ final readonly class TopologicalRoutingService
 
             $key = $gap.'>'.$cell[0].':'.$cell[1];
             $cost[$key] = 0.0;
-            $queue->insert([$gap, $cell, 0.0], [0.0, $order--]);
+            $queue->insert([$gap, $cell, 0.0], [-$sketch->distanceToPad($sketch->gapPoint($gap), $target), $order--]);
         }
 
         $best = null;
@@ -261,18 +318,21 @@ final readonly class TopologicalRoutingService
             [$gap, $cell, $spent] = $item;
             $key = $gap.'>'.$cell[0].':'.$cell[1];
 
-            if ($spent >= $limit) {
-                break;
-            }
-
             if ($spent > ($cost[$key] ?? INF)) {
                 continue;
             }
 
-            $here = $sketch->gapPoint($gap);
+            $regions = $sketch->getRegions(...$cell);
+            [$region, $here] = $regions[$gap];
 
-            foreach ($sketch->gaps($sketch->cellRim(...$cell)) as $next) {
-                if ($next === $gap || ! $sketch->sameRegion($cell[0], $cell[1], $gap, $next)) {
+            // Очередь — по цене вместе с остатком пути до площадки напрямую:
+            // дальше короче уже не будет.
+            if ($spent + $sketch->distanceToPad($here, $target) >= $limit) {
+                break;
+            }
+
+            foreach ($regions as $next => [$other, $there]) {
+                if ($other !== $region || $next === $gap) {
                     continue;
                 }
 
@@ -283,7 +343,7 @@ final readonly class TopologicalRoutingService
                 }
 
                 $pad = $sketch->padOf(...$beyond);
-                $step = $spent + $this->distance($here, $sketch->gapPoint($next)) + self::BEND * $this->bends($gap, $next);
+                $step = $spent + $this->distance($here, $there) + self::BEND * $this->bends($gap, $next);
 
                 if ($step >= $limit) {
                     continue;
@@ -306,7 +366,7 @@ final readonly class TopologicalRoutingService
 
                 $cost[$nextKey] = $step;
                 $previous[$nextKey] = $key;
-                $queue->insert([$next, $beyond, $step], [-$step, $order--]);
+                $queue->insert([$next, $beyond, $step], [-$step - $sketch->distanceToPad($there, $target), $order--]);
             }
         }
 
