@@ -10,6 +10,7 @@ use EugeneErg\Graphs\Exceptions\InvalidConnectionException;
 use EugeneErg\Graphs\Exceptions\InvalidVertexValueException;
 use EugeneErg\Graphs\Exceptions\NotPlanarGraphException;
 use EugeneErg\Graphs\ValueObjects\Constraint\OuterFace;
+use EugeneErg\Graphs\ValueObjects\Embedding;
 use EugeneErg\Graphs\ValueObjects\Orthogonal\OrthogonalDrawing;
 use EugeneErg\Graphs\ValueObjects\Point2D;
 use Exception;
@@ -33,7 +34,6 @@ final readonly class OrthogonalLayoutService
 
     public function __construct(
         private PlanarService $planar,
-        private GeometryService $geometry,
         private EmbeddingService $embedding,
         private OrthogonalShapeService $shape,
         private OrthogonalCompactionService $compaction,
@@ -52,7 +52,12 @@ final readonly class OrthogonalLayoutService
      */
     public function connectionsToDrawing(array $connections, SliceAggregate $slice, ?OuterFace $outerFace = null): OrthogonalDrawing
     {
-        $layout = $this->planar->connectionsToCoordinates($connections, $slice, outerFace: $outerFace);
+        $embeddings = [];
+
+        foreach ($this->planar->connectionsToEmbeddings($connections, $slice, $outerFace) as $embedding) {
+            $embeddings += array_fill_keys(array_keys($embedding->rotation), $embedding);
+        }
+
         $vertexes = [];
         $edges = [];
         $boxes = [];
@@ -70,7 +75,7 @@ final readonly class OrthogonalLayoutService
                 continue;
             }
 
-            $drawing = $this->drawComponent($part, array_intersect_key($layout, $component));
+            $drawing = $this->drawComponent($part, $embeddings[array_key_first($component)]);
             $minX = min([INF, ...array_map(static fn (Point2D $point): float => $point->x, [
                 ...array_values($drawing->vertexes),
                 ...array_merge([], ...array_values($drawing->boxes)),
@@ -98,70 +103,57 @@ final readonly class OrthogonalLayoutService
      * стольких же вспомогательных вершин — по одной на ребро, в том же
      * порядке вокруг, — и грань внутри цикла рисуется прямоугольником без
      * изломов на сторонах. У каждой вспомогательной вершины три ребра:
-     * два по циклу и одно своё, поэтому на сетке ей места хватает. Цикл
-     * ставится в обычном рисунке на маленькой окружности вокруг вершины —
-     * так мала, что ничего чужого в неё не попадает, — и укладка остаётся
-     * той же.
+     * два по циклу и одно своё, поэтому на сетке ей места хватает.
      *
      * @param array<int, array<int, true>> $part
-     * @param array<int, Point2D> $layout
      *
      * @throws IncompatibleConstraintException
      */
-    private function drawComponent(array $part, array $layout): OrthogonalDrawing
+    private function drawComponent(array $part, Embedding $embedding): OrthogonalDrawing
     {
         $big = array_filter($part, static fn (array $neighbours): bool => count($neighbours) > 4);
 
         if ($big === []) {
-            $embedding = $this->embedding->fromLayout($layout, $part);
-
             return $this->compaction->compact($embedding, $this->shape->shape($embedding));
         }
 
-        $radius = $this->getPortRadius($part, $layout);
         $next = max([0, ...array_keys($part)]) + 1;
         $ports = [];
-        $coordinates = $layout;
 
-        foreach ($big as $vertex => $neighbours) {
-            foreach (array_keys($neighbours) as $neighbour) {
-                $from = $layout[$vertex];
-                $to = $layout[$neighbour];
-                $length = $this->geometry->distance($from, $to);
-                $ports[$vertex][$neighbour] = $next;
-                $coordinates[$next] = new Point2D(
-                    $from->x + ($to->x - $from->x) / $length * $radius,
-                    $from->y + ($to->y - $from->y) / $length * $radius,
-                );
-                $next++;
+        foreach (array_keys($big) as $vertex) {
+            foreach ($embedding->rotation[$vertex] as $neighbour) {
+                $ports[$vertex][$neighbour] = $next++;
             }
-
-            unset($coordinates[$vertex]);
         }
 
         $end = static fn (int $vertex, int $neighbour): int => $ports[$vertex][$neighbour] ?? $vertex;
-        $connections = [];
+        $rotation = [];
 
-        foreach ($part as $vertex => $neighbours) {
-            foreach (array_keys($neighbours) as $neighbour) {
-                $connections[$end($vertex, $neighbour)][$end($neighbour, $vertex)] = true;
+        foreach ($embedding->rotation as $vertex => $around) {
+            $count = count($around);
+
+            foreach ($around as $index => $neighbour) {
+                $own = $end($neighbour, $vertex);
+
+                if (! isset($ports[$vertex])) {
+                    $rotation[$vertex][] = $own;
+
+                    continue;
+                }
+
+                // Своё ребро наружу, дальше против часовой стрелки — следующая
+                // по циклу и предыдущая.
+                $rotation[$ports[$vertex][$neighbour]] = [
+                    $own,
+                    $ports[$vertex][$around[($index + 1) % $count]],
+                    $ports[$vertex][$around[($index - 1 + $count) % $count]],
+                ];
             }
         }
 
-        foreach ($ports as $vertex => $around) {
-            $order = array_values($around);
-            usort($order, static fn (int $a, int $b): int => atan2($coordinates[$a]->y - $layout[$vertex]->y, $coordinates[$a]->x - $layout[$vertex]->x)
-                <=> atan2($coordinates[$b]->y - $layout[$vertex]->y, $coordinates[$b]->x - $layout[$vertex]->x));
-            $count = count($order);
-
-            for ($i = 0; $i < $count; $i++) {
-                $connections[$order[$i]][$order[($i + 1) % $count]] = true;
-                $connections[$order[($i + 1) % $count]][$order[$i]] = true;
-            }
-        }
-
-        ksort($connections);
-        $embedding = $this->embedding->fromLayout($coordinates, $connections);
+        ksort($rotation);
+        [$from, $to] = $embedding->halfEdges($embedding->outer)[0];
+        $embedding = $this->embedding->fromRotation($rotation, $end($from, $to), $end($to, $from));
         $boxFaces = [];
 
         foreach ($ports as $around) {
@@ -214,37 +206,6 @@ final readonly class OrthogonalLayoutService
     }
 
     /**
-     * Радиус окружности вокруг вершины, на которой встанут её
-     * вспомогательные вершины: меньше трети просвета рисунка, чтобы
-     * в окружность не попало ничего чужого.
-     *
-     * @param array<int, array<int, true>> $part
-     * @param array<int, Point2D> $layout
-     */
-    private function getPortRadius(array $part, array $layout): float
-    {
-        $smallest = INF;
-
-        foreach ($layout as $vertex => $point) {
-            foreach ($layout as $other => $place) {
-                if ($vertex !== $other) {
-                    $smallest = min($smallest, $this->geometry->distance($point, $place));
-                }
-            }
-
-            foreach ($part as $from => $neighbours) {
-                foreach (array_keys($neighbours) as $to) {
-                    if ($from < $to && $vertex !== $from && $vertex !== $to) {
-                        $smallest = min($smallest, $this->geometry->distanceToSegment($point, $layout[$from], $layout[$to]));
-                    }
-                }
-            }
-        }
-
-        return $smallest / 3;
-    }
-
-    /**
      * @param array<int, array<int, true>> $connections
      *
      * @throws IncompatibleConstraintException
@@ -261,7 +222,7 @@ final readonly class OrthogonalLayoutService
     /**
      * @param array<int, array<int, true>> $connections
      *
-     * @return list<array<int, true>>
+     * @return list<non-empty-array<int, true>>
      */
     private function getComponents(array $connections): array
     {

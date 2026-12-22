@@ -76,6 +76,7 @@ final class PlanarServiceFactory
             $this->coordinate(),
             $relaxation ?? $this->relaxation(),
             $this->geometry(),
+            new EmbeddingService(),
         );
     }
 
@@ -130,12 +131,11 @@ final class PlanarServiceFactory
      * Ортогональный рисунок: целая сетка, рёбра под прямыми углами,
      * наименьшее число изломов при данной укладке.
      */
-    public function orthogonal(?RelaxationInterface $relaxation = null): OrthogonalLayoutService
+    public function orthogonal(): OrthogonalLayoutService
     {
         return new OrthogonalLayoutService(
-            $this->create($relaxation),
-            $this->geometry(),
-            new EmbeddingService($this->geometry()),
+            $this->create(),
+            new EmbeddingService(),
             new OrthogonalShapeService(new MinCostFlowService()),
             new OrthogonalCompactionService(),
             new OrthogonalSvgService(),
@@ -144,16 +144,13 @@ final class PlanarServiceFactory
 
     /**
      * Рисунок по слоям, как плата: для непланарных графов.
-     *
-     * @param RelaxationInterface|null $relaxation см. `create()`
      */
-    public function layered(?RelaxationInterface $relaxation = null): LayeredLayoutService
+    public function layered(): LayeredLayoutService
     {
         return new LayeredLayoutService(
             $this->layers(),
-            $this->orthogonal($relaxation),
-            $this->create($relaxation),
-            new EmbeddingService($this->geometry()),
+            $this->orthogonal(),
+            $this->create(),
             new ShortestRoutingService(),
             new TopologicalRoutingService(),
             new SketchGeometryService(new OrthogonalCompactionService()),

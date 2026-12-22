@@ -40,7 +40,6 @@ final readonly class LayeredLayoutService
         private LayerService $layers,
         private OrthogonalLayoutService $orthogonal,
         private PlanarService $planar,
-        private EmbeddingService $embedding,
         private ShortestRoutingService $shortest,
         private TopologicalRoutingService $topology,
         private SketchGeometryService $sketchGeometry,
@@ -279,8 +278,8 @@ final readonly class LayeredLayoutService
         // выборы среза и каждая со своим зеркалом; повторы отбрасываются.
         for ($seed = 0; $seed < self::CANDIDATES; $seed++) {
             $slice = new SliceAggregate($seed === 0 ? new ZeroSlice() : new SeededSlice($seed));
-            $layout = $this->planar->connectionsToCoordinates($graph, $slice);
-            $rotation = $this->embedding->fromLayout($layout, $graph)->rotation;
+            // Кусок один: вспомогательные рёбра уже всё связали.
+            $rotation = $this->planar->connectionsToEmbeddings($graph, $slice)[0]->rotation;
 
             foreach ([$rotation, array_map(array_reverse(...), $rotation)] as $candidate) {
                 $rotations[serialize($candidate)] = $candidate;

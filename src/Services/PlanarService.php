@@ -13,6 +13,7 @@ use EugeneErg\Graphs\Exceptions\InvalidConnectionException;
 use EugeneErg\Graphs\Exceptions\InvalidVertexValueException;
 use EugeneErg\Graphs\Exceptions\NotPlanarGraphException;
 use EugeneErg\Graphs\ValueObjects\Edge;
+use EugeneErg\Graphs\ValueObjects\Embedding;
 use EugeneErg\Graphs\ValueObjects\Graph;
 use EugeneErg\Graphs\ValueObjects\Point2D;
 use EugeneErg\Graphs\ValueObjects\StageKind;
@@ -44,6 +45,7 @@ readonly class PlanarService
         private CoordinateService $coordinateService,
         private RelaxationInterface $relaxation,
         private GeometryService $geometry,
+        private EmbeddingService $embedding,
     ) {
     }
 
@@ -89,6 +91,51 @@ readonly class PlanarService
         foreach ($this->graphService->splitGraphOnDisconnected($graph) as $subGraph) {
             $this->getComponentFaces($subGraph, $sliceAggregate);
         }
+    }
+
+    /**
+     * Укладка без координат: порядок рёбер вокруг вершин и грани, по одной
+     * на связный кусок. Та же укладка, что у `connectionsToCoordinates()`
+     * с тем же срезом, но без Татта и расслабления, а это почти всё время
+     * построения. Вершины без рёбер в ответ не попадают: порядка у них нет.
+     *
+     * @param array<int, array<int, true>> $connections
+     *
+     * @return list<Embedding>
+     *
+     * @throws InvalidConnectionException
+     * @throws InvalidVertexValueException
+     * @throws NotPlanarGraphException
+     * @throws IncompatibleConstraintException
+     * @throws Exception
+     */
+    public function connectionsToEmbeddings(
+        array $connections,
+        SliceAggregate $sliceAggregate,
+        ?OuterFace $outerFace = null,
+    ): array {
+        $subGraphs = $this->graphService->splitGraphOnDisconnected($this->graphService->createFromConnections($connections));
+        $this->checkOuterFaceComponent($outerFace, $subGraphs);
+        $result = [];
+
+        foreach ($subGraphs as $subGraph) {
+            $part = $this->getComponentFaces(
+                $subGraph,
+                $sliceAggregate,
+                null,
+                $outerFace?->isWithin($subGraph->vertexes) === true ? $outerFace : null,
+            );
+
+            if ($part !== null && count($subGraph->vertexes) > 1) {
+                $result[] = $this->embedding->fromFaces(
+                    $part[0],
+                    $part[1],
+                    array_intersect_key($connections, array_flip($subGraph->vertexes)),
+                );
+            }
+        }
+
+        return $result;
     }
 
     /**
