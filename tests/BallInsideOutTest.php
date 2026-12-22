@@ -130,6 +130,20 @@ final class BallInsideOutTest extends AbstractTestCase
         );
     }
 
+    /**
+     * Шар виден с первых же кадров и до последних. Раньше до свёртки
+     * отдельным шагом отматывалась доводка, после развёртки проигрывалась
+     * вперёд: вершины дрожали, а шар стоял.
+     */
+    public function testNothingShakesBeforeAndAfterTheBall(): void
+    {
+        $frames = $this->film(self::getBig1(), [12, 13, 19, 18])->frames;
+        $last = count($frames) - 1;
+
+        self::assertLessThan($frames[0]->radius / 10, $frames[8]->radius);
+        self::assertLessThan($frames[$last]->radius / 10, $frames[$last - 8]->radius);
+    }
+
     public function testMomentsOnlyGrow(): void
     {
         $previous = -1.0;

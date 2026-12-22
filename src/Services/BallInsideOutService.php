@@ -36,7 +36,7 @@ use LogicException;
  * Рёбра всё время — дуги больших кругов, и пересечений нет ни в одном
  * кадре. Начинается свёртка с рисунка до доводки: у Татта в каждом поле
  * есть точка, из которой оно видно целиком, а доводка может поле загнуть.
- * Поэтому сначала доводка отматывается назад, а в конце проигрывается.
+ * Разницу между этими рисунками вершины проходят прямо по дороге.
  *
  * @phpstan-type Drawing array{outer: Edge, faces: array<array-key, Edge>, layouts: non-empty-list<array<int, Point2D>>}
  * @phpstan-type State array{points: array<int, Point3D>, radius: float}
@@ -55,6 +55,15 @@ final readonly class BallInsideOutService
 
     /** Сколько раз самое большее путь делится там, где вершина движется быстрее. */
     private const int SPLITS = 30;
+
+    /**
+     * К какой доле движения свёртки вершины переходят от итогового рисунка
+     * к Татту: сначала пробуется самое плавное.
+     */
+    private const array SETTLE_SHARES = [1.0, 0.6, 0.35, 0.2, 0.1];
+
+    /** Через сколько точек пути он проверяется на пересечения. */
+    private const int CHECK_STEP = 3;
 
     /** Сколько точек ставится между двумя плоскими рисунками доводки. */
     private const int FLAT_SAMPLES = 8;
@@ -105,7 +114,7 @@ final readonly class BallInsideOutService
 
         if ($outerFace->matches($first['outer'])) {
             // Поле и так снаружи: выворачивать нечего.
-            $states = $this->wrap($this->getFigure($first, $stars, $edges), $first)[0];
+            $states = $this->wrap($this->getFigure($first, $stars, $edges), $first, $edges)[0];
 
             return new BallFilm([
                 new BallFrame(.0, $states[0]['radius'], $states[0]['points']),
@@ -115,8 +124,8 @@ final readonly class BallInsideOutService
 
         $before = $this->getFigure($first, $stars, $edges);
         $after = $this->getFigure($second, $stars, $edges);
-        [$wrap, $turnBefore] = $this->wrap($before, $first);
-        [$unwrap, $turnAfter] = $this->wrap($after, $second);
+        [$wrap, $turnBefore] = $this->wrap($before, $first, $edges);
+        [$unwrap, $turnAfter] = $this->wrap($after, $second, $edges);
         $from = $this->getBall($before, $stars[self::getKey($first['outer'])]);
         $to = $this->getBall($after, $stars[self::getKey($second['outer'])]);
         $faces = [];
@@ -332,40 +341,156 @@ final readonly class BallInsideOutService
     /**
      * Свёртка от плоского рисунка до шара и поворот её камеры в конце.
      *
+     * Фигура построена над Таттом, а начинается свёртка с итогового рисунка,
+     * после доводки. Разницу между ними вершины проходят по дороге, каждая
+     * одним плавным движением: отдельным шагом до свёртки это выглядело
+     * дрожью. Чем раньше разница пройдена, тем вернее дорога: над Таттом
+     * рёбра не пересекаются по построению. Поэтому, если что-то задето,
+     * она проходится быстрее, а если и так — шагами самой доводки, до
+     * свёртки.
+     *
      * @param Drawing $drawing
+     * @param list<array{int, int}> $edges
      *
      * @return array{non-empty-list<State>, Matrix3D}
      */
-    private function wrap(EyeFigure $figure, array $drawing): array
+    private function wrap(EyeFigure $figure, array $drawing, array $edges): array
     {
+        $final = $drawing['layouts'][0];
         $tutte = $drawing['layouts'][count($drawing['layouts']) - 1];
-        $views = [];
+        $plain = $this->getViews(static fn (float $moment): array => $figure->viewLayout($tutte, $moment));
+        [$states] = $this->hold(array_column($plain, 1));
+        $path = $this->getPath($states);
+        $total = $path[count($path) - 1];
+        $progress = [];
 
-        foreach (array_slice($drawing['layouts'], 1) as $index => $next) {
-            for ($sample = 0; $sample < self::FLAT_SAMPLES; $sample++) {
-                $share = $sample / self::FLAT_SAMPLES;
-                $layout = [];
+        foreach ($plain as $index => [$moment]) {
+            $progress[] = [$moment, $path[$index] / $total];
+        }
 
-                foreach ($drawing['layouts'][$index] as $vertex => $point) {
-                    $layout[$vertex] = new Point2D($point->x + $share * ($next[$vertex]->x - $point->x), $point->y + $share * ($next[$vertex]->y - $point->y));
-                }
+        foreach (self::SETTLE_SHARES as $settled) {
+            $views = array_column($this->getViews(static function (float $moment) use ($figure, $final, $tutte, $progress, $settled): array {
+                $share = min(self::getProgress($progress, $moment) / $settled, 1.0);
 
-                $views[] = $figure->viewFlat($layout);
+                return $figure->viewLayout(self::mixLayouts($final, $tutte, $share * $share * (3 - 2 * $share)), $moment);
+            }), 1);
+
+            if ($this->isClear($views, $edges)) {
+                return $this->hold($views);
             }
         }
 
-        $look = static fn (float $moment): array => array_intersect_key($figure->view($moment), $tutte);
+        return $this->hold([...$this->getUnwinding($figure, $drawing['layouts']), ...array_column($plain, 1)]);
+    }
+
+    /**
+     * Какая доля движения свёртки позади в этой точке пути глаза.
+     *
+     * @param non-empty-list<array{float, float}> $progress точка пути и доля, по возрастанию
+     */
+    private static function getProgress(array $progress, float $moment): float
+    {
+        [$low, $high] = [0, count($progress) - 1];
+
+        while ($high - $low > 1) {
+            $middle = intdiv($low + $high, 2);
+
+            if ($progress[$middle][0] <= $moment) {
+                $low = $middle;
+            } else {
+                $high = $middle;
+            }
+        }
+
+        [[$start, $from], [$end, $to]] = [$progress[$low], $progress[$high]];
+
+        return $end > $start ? $from + ($to - $from) * min(max(($moment - $start) / ($end - $start), .0), 1.0) : $to;
+    }
+
+    /**
+     * @param array<int, Point2D> $from
+     * @param array<int, Point2D> $to
+     *
+     * @return array<int, Point2D>
+     */
+    private static function mixLayouts(array $from, array $to, float $share): array
+    {
+        $result = [];
+
+        foreach ($from as $vertex => $point) {
+            $result[$vertex] = new Point2D($point->x + $share * ($to[$vertex]->x - $point->x), $point->y + $share * ($to[$vertex]->y - $point->y));
+        }
+
+        return $result;
+    }
+
+    /**
+     * Доводка, отмотанная назад шагами, какими она шла: каждый плоский.
+     *
+     * @param non-empty-list<array<int, Point2D>> $layouts
+     *
+     * @return list<array<int, Point3D>>
+     */
+    private function getUnwinding(EyeFigure $figure, array $layouts): array
+    {
+        $result = [];
+
+        foreach (array_slice($layouts, 1) as $index => $next) {
+            for ($sample = 0; $sample < self::FLAT_SAMPLES; $sample++) {
+                $result[] = $figure->viewLayout(self::mixLayouts($layouts[$index], $next, $sample / self::FLAT_SAMPLES), .0);
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param list<array<int, Point3D>> $views
+     * @param list<array{int, int}> $edges
+     */
+    private function isClear(array $views, array $edges): bool
+    {
+        foreach ($views as $index => $points) {
+            if ($index % self::CHECK_STEP === 0 && $this->geometry->countCrossings($points, $edges) > 0) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Весь путь глаза: точка пути и что из неё видно.
+     *
+     * @param callable(float): array<int, Point3D> $look
+     *
+     * @return non-empty-list<array{float, array<int, Point3D>}>
+     */
+    private function getViews(callable $look): array
+    {
         $previous = $look(.0);
-        $views[] = $previous;
+        $result = [[.0, $previous]];
 
         for ($sample = 1; $sample <= self::SAMPLES; $sample++) {
             [$start, $end] = [2 * ($sample - 1) / self::SAMPLES, 2 * $sample / self::SAMPLES];
             $next = $look($end);
-            array_push($views, ...$this->refine($look, $start, $previous, $end, $next));
-            $views[] = $next;
+            array_push($result, ...$this->refine($look, $start, $previous, $end, $next));
+            $result[] = [$end, $next];
             $previous = $next;
         }
 
+        return $result;
+    }
+
+    /**
+     * Камера держит рисунок в середине картинки.
+     *
+     * @param non-empty-list<array<int, Point3D>> $views
+     *
+     * @return array{non-empty-list<State>, Matrix3D}
+     */
+    private function hold(array $views): array
+    {
         $turns = $this->camera->getTurns($views);
         $result = [];
 
@@ -384,7 +509,7 @@ final readonly class BallInsideOutService
      * @param array<int, Point3D> $before
      * @param array<int, Point3D> $after
      *
-     * @return list<array<int, Point3D>>
+     * @return list<array{float, array<int, Point3D>}>
      */
     private function refine(callable $look, float $start, array $before, float $end, array $after, int $depth = 0): array
     {
@@ -397,7 +522,7 @@ final readonly class BallInsideOutService
 
         return [
             ...$this->refine($look, $start, $before, $middle, $points, $depth + 1),
-            $points,
+            [$middle, $points],
             ...$this->refine($look, $middle, $points, $end, $after, $depth + 1),
         ];
     }
