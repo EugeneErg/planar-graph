@@ -15,6 +15,7 @@ use EugeneErg\Graphs\Services\BallSvgService;
 use EugeneErg\Graphs\Services\CanvasService;
 use EugeneErg\Graphs\Services\ClearanceService;
 use EugeneErg\Graphs\Services\CoordinateService;
+use EugeneErg\Graphs\Services\CrossingService;
 use EugeneErg\Graphs\Services\EdgeService;
 use EugeneErg\Graphs\Services\EmbeddingService;
 use EugeneErg\Graphs\Services\EvenRelaxation;
@@ -51,6 +52,7 @@ use EugeneErg\Graphs\Services\TraceStraighteningService;
 use EugeneErg\Graphs\Services\TreeService;
 use EugeneErg\Graphs\Services\TutteWeightsRelaxation;
 use EugeneErg\Graphs\Services\VertexService;
+use EugeneErg\Graphs\Services\WireOrderService;
 
 /**
  * Единственное место, где сервисы собираются вместе.
@@ -173,12 +175,13 @@ final class PlanarServiceFactory
     {
         return new HarnessLayoutService(
             $this->create(),
+            new CrossingService($this->layers(), $this->create(), new EmbeddingService()),
             new HarnessTopologyService(),
             new FrameService(),
             new EmbeddingService(),
             $this->coordinate(),
             new TutteWeightsRelaxation($this->geometry(), $this->motion(), tolerance: $tolerance),
-            new HarnessGeometryService($this->geometry()),
+            new HarnessGeometryService($this->geometry(), new WireOrderService()),
             new HarnessSvgService(),
         );
     }

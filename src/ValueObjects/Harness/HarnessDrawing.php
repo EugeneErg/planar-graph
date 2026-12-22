@@ -20,6 +20,7 @@ final readonly class HarnessDrawing
      * @param list<list<string>> $bundles трассы: рёбра в том порядке, как лежат рядом
      * @param float $trench общая длина трасс: сколько прокладывать
      * @param float $wire общая длина проводов: сколько резать
+     * @param array<string, list<array{Point2D, Point2D}>> $bridges ребро => отрезки, где его провод лежит поверх чужого
      */
     public function __construct(
         public array $vertexes,
@@ -28,6 +29,7 @@ final readonly class HarnessDrawing
         public array $bundles,
         public float $trench,
         public float $wire,
+        public array $bridges = [],
     ) {
     }
 
