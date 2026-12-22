@@ -6,6 +6,7 @@ namespace EugeneErg\Graphs\Services;
 
 use EugeneErg\Graphs\Aggregates\HarnessDraft;
 use EugeneErg\Graphs\ValueObjects\Embedding;
+use EugeneErg\Graphs\ValueObjects\Harness\Crossed;
 use EugeneErg\Graphs\ValueObjects\Harness\Harness;
 
 /**
@@ -29,11 +30,15 @@ final readonly class HarnessTopologyService
      * Наименьшее ли число полей останется открытым, не гарантируется: эта
      * задача NP-трудна.
      *
+     * У проводов в изоляции открытые поля ничего не решают: провод может
+     * сменить дорогу, и лишние трассы убираются прямо (`HarnessDraft::thin`).
+     *
      * @param float $force от 0 до 1
      */
-    public function create(Embedding $embedding, float $force): Harness
+    public function create(Crossed $crossed, float $force): Harness
     {
-        $draft = new HarnessDraft($embedding, $force);
+        $embedding = $crossed->embedding;
+        $draft = new HarnessDraft($crossed, $force);
 
         while (($next = $this->getBest($draft, $embedding, false)) !== null) {
             $draft = $next;
@@ -42,9 +47,13 @@ final readonly class HarnessTopologyService
         if ($force >= 1) {
             $draft = $this->close($draft, $embedding);
 
-            while (($next = $this->exchange($draft, $embedding)) !== null) {
+            while ($crossed->crossings() === 0 && ($next = $this->exchange($draft, $embedding)) !== null) {
                 $draft = $next;
             }
+        }
+
+        if ($crossed->crossings() > 0) {
+            $draft->thin();
         }
 
         return $draft->toHarness();
@@ -74,6 +83,7 @@ final readonly class HarnessTopologyService
 
             $opened = clone $draft;
             $opened->toggle($face);
+            $opened->settle();
 
             foreach (array_keys($embedding->faces) as $first) {
                 if ($first === $face || ! $opened->canClose($first)) {
@@ -118,6 +128,8 @@ final readonly class HarnessTopologyService
                 $best = $candidate;
             }
         }
+
+        $best?->settle();
 
         return $best;
     }

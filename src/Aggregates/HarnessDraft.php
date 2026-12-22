@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace EugeneErg\Graphs\Aggregates;
 
 use EugeneErg\Graphs\ValueObjects\Embedding;
+use EugeneErg\Graphs\ValueObjects\Harness\Crossed;
 use EugeneErg\Graphs\ValueObjects\Harness\Harness;
+use LogicException;
+use SplPriorityQueue;
 
 /**
  * Каркас жгута, который ещё выбирают: какие поля захлопнуты и к какой
@@ -21,6 +24,12 @@ use EugeneErg\Graphs\ValueObjects\Harness\Harness;
  * что огибало ребро, и провода не переплетаются. Если открыты поля с обеих
  * сторон ребра, провод остаётся прямым.
  *
+ * Пересечение — тоже вершина укладки, но невидимая: открытое поле ему не
+ * нужно, обматывать там нечего. Когда поля вокруг него захлопнуты, оно
+ * растворяется в развилке, а провода проходят её крест-накрест. Дорога
+ * ребра с пересечениями складывается из кусков, и петли из неё
+ * вырезаются: пересекать чужих ей всё равно можно.
+ *
  * Длины здесь без координат: поле — правильный многоугольник со стороной 1.
  *
  * Узлы — строки: `v:5` вершина, `h:3` развилка поля, `m:a:b` место на ребре
@@ -30,6 +39,9 @@ final class HarnessDraft
 {
     /** Цена провода, который проходит один узел дважды: такой каркас не нарисовать. */
     private const float LOOP = 1e6;
+
+    /** Наименьшая цена длины провода при выборе дороги. */
+    private const float DETOUR = 0.02;
 
     /** @var array<int, array<int, int>> полуребро => грань слева */
     private array $left = [];
@@ -55,10 +67,22 @@ final class HarnessDraft
     /** @var array<string, int> трасса «x|y» => сколько проводов */
     private array $used = [];
 
+    /** @var array<int, list<string>> вершина => рёбра, которые через неё идут */
+    private array $edges = [];
+
     private float $cost = 0.0;
 
-    public function __construct(private readonly Embedding $embedding, private readonly float $force)
+    private readonly Embedding $embedding;
+
+    /** @var array<int, true> */
+    private readonly array $vertexes;
+
+    public function __construct(private readonly Crossed $crossed, private readonly float $force)
     {
+        $this->embedding = $crossed->embedding;
+        $this->vertexes = $crossed->vertexes();
+        $embedding = $this->embedding;
+
         foreach ($embedding->faces as $face => $walk) {
             $this->open[$face] = true;
             $count = count($walk);
@@ -73,12 +97,12 @@ final class HarnessDraft
             $this->updateFans($vertex);
         }
 
-        foreach ($embedding->rotation as $vertex => $around) {
-            foreach ($around as $neighbour) {
-                if ($vertex < $neighbour) {
-                    $this->lay($vertex, $neighbour);
-                }
+        foreach ($crossed->chains as $edge => $chain) {
+            foreach ($chain as $vertex) {
+                $this->edges[$vertex][] = $edge;
             }
+
+            $this->lay($edge);
         }
     }
 
@@ -116,6 +140,10 @@ final class HarnessDraft
         }
 
         foreach ($this->embedding->faces[$face] as $vertex) {
+            if (! isset($this->vertexes[$vertex])) {
+                continue;
+            }
+
             foreach ($this->left[$vertex] as $other) {
                 if ($other !== $face && isset($this->open[$other])) {
                     continue 2;
@@ -129,7 +157,8 @@ final class HarnessDraft
     }
 
     /**
-     * Захлопнуть открытое поле или открыть захлопнутое.
+     * Захлопнуть открытое поле или открыть захлопнутое. Хвосты
+     * переставляются только у вершин этого поля, остальные — в `settle`.
      */
     public function toggle(int $face): void
     {
@@ -145,7 +174,143 @@ final class HarnessDraft
                 $this->updateFans($vertex);
             }
         });
-        $this->attach();
+        $this->attach($vertexes);
+    }
+
+    public function settle(): void
+    {
+        $this->attach(array_keys($this->fans));
+    }
+
+    /**
+     * Убрать трассы, чьим проводам дешевле пойти по соседним.
+     *
+     * Плоский жгут этого не может: провода, сменив дорогу, пересеклись бы.
+     * А у проводов в изоляции дорога своя только по привычке, и пока они
+     * за неё держатся, вместо ствола выходит связка отдельных линий.
+     */
+    public function thin(): void
+    {
+        do {
+            $better = false;
+            $trunks = $this->used;
+            // Тонкие раньше: их проводов хватает места у соседей.
+            asort($trunks);
+
+            foreach (array_keys($trunks) as $trunk) {
+                if (! isset($this->used[$trunk])) {
+                    continue;
+                }
+
+                $before = [$this->routes, $this->used, $this->cost];
+
+                if (! $this->withdraw($trunk) || $this->cost > $before[2] - 1e-9) {
+                    [$this->routes, $this->used, $this->cost] = $before;
+                } else {
+                    $better = true;
+                }
+            }
+        } while ($better);
+    }
+
+    /**
+     * Снять с трассы все провода и проложить их по остальным.
+     */
+    private function withdraw(string $trunk): bool
+    {
+        [$a, $b] = explode('|', $trunk);
+        $wires = array_keys(array_filter($this->routes, static function (array $route) use ($a, $b): bool {
+            $place = array_search($a, $route, true);
+
+            return $place !== false && in_array($b, [$route[$place - 1] ?? null, $route[$place + 1] ?? null], true);
+        }));
+        $links = [];
+
+        foreach (array_keys($this->used) as $segment) {
+            if ($segment !== $trunk) {
+                [$x, $y] = explode('|', $segment);
+                $links[$x][$y] = $links[$y][$x] = $this->getLength($x, $y);
+            }
+        }
+
+        foreach ($wires as $wire) {
+            $this->count($this->routes[$wire], -1);
+        }
+
+        foreach ($wires as $wire) {
+            $chain = $this->crossed->chains[$wire];
+            $route = $this->findRoute($links, 'v:'.$chain[0], 'v:'.$chain[count($chain) - 1]);
+
+            if ($route === null) {
+                return false;
+            }
+
+            $this->routes[$wire] = $route;
+            $this->count($route, 1);
+        }
+
+        return true;
+    }
+
+    /**
+     * Самая дешёвая дорога по трассам: занятая другими стоит только длины
+     * провода. Через чужие вершины идти нельзя.
+     *
+     * @param array<string, array<string, float>> $links
+     *
+     * @return non-empty-list<string>|null
+     */
+    private function findRoute(array $links, string $from, string $to): ?array
+    {
+        // Даже когда важны только трассы, из равных нужна дорога короче.
+        $wire = max(1 - $this->force, self::DETOUR);
+        $cost = [$from => 0.0];
+        $previous = [];
+        $done = [];
+        $queue = new SplPriorityQueue();
+        $queue->insert($from, 0.0);
+
+        while (! $queue->isEmpty()) {
+            /** @var string $node */
+            $node = $queue->extract();
+
+            if (isset($done[$node])) {
+                continue;
+            }
+
+            $done[$node] = true;
+
+            if ($node === $to) {
+                break;
+            }
+
+            if ($node !== $from && $node[0] === 'v' && isset($this->vertexes[(int) substr($node, 2)])) {
+                continue;
+            }
+
+            foreach ($links[$node] ?? [] as $next => $length) {
+                $free = isset($this->used[$node < $next ? $node.'|'.$next : $next.'|'.$node]);
+                $total = $cost[$node] + $length * ($wire + ($free ? 0.0 : $this->force)) + 1e-9;
+
+                if ($total < ($cost[$next] ?? INF)) {
+                    $cost[$next] = $total;
+                    $previous[$next] = $node;
+                    $queue->insert($next, -$total);
+                }
+            }
+        }
+
+        if (! isset($done[$to])) {
+            return null;
+        }
+
+        $route = [$to];
+
+        for ($node = $to; $node !== $from; $node = $previous[$node]) {
+            array_unshift($route, $previous[$node]);
+        }
+
+        return $route;
     }
 
     public function toHarness(): Harness
@@ -166,17 +331,62 @@ final class HarnessDraft
             static fn (array $route): array => array_map(static fn (string $key): int => $numbers[$key], $route),
             $this->routes,
         );
+        // Изгибы убираются, но места соседей в списке не сдвигаются.
+        [$corner, $place] = $this->getOuterCorner();
         [$rotation, $routes] = $this->straighten($rotation, $routes);
         ksort($rotation);
-        [$from, $to] = $this->embedding->halfEdges($this->embedding->outer)[0];
-        $route = $routes[min($from, $to).'-'.max($from, $to)];
 
         return new Harness(
             $rotation,
             $routes,
-            array_values(array_diff(array_keys($rotation), array_keys($this->embedding->rotation))),
-            [$from, $from < $to ? $route[1] : $route[count($route) - 2]],
+            array_values(array_diff(array_keys($rotation), array_keys($this->vertexes))),
+            [$corner, $rotation[$corner][$place]],
         );
+    }
+
+    /**
+     * Где каркас касается внешнего поля: вершина и место соседа, за которым
+     * против часовой стрелки оно лежит.
+     *
+     * @return array{int, int}
+     */
+    private function getOuterCorner(): array
+    {
+        $rotation = $this->getRotation();
+
+        foreach ($this->embedding->halfEdges($this->embedding->outer) as [$vertex, $neighbour]) {
+            // Узел с двумя соседями могут убрать как изгиб.
+            $linked = array_flip($rotation['v:'.$vertex] ?? []);
+
+            if (! isset($this->vertexes[$vertex]) && count($linked) < 3) {
+                continue;
+            }
+
+            $around = $this->embedding->rotation[$vertex];
+            $start = (int) array_search($neighbour, $around, true);
+
+            for ($step = 0; $step < count($around); $step++) {
+                $other = $around[($start - $step + count($around)) % count($around)];
+
+                // Перед внешним полем против часовой стрелки — либо прямой
+                // провод, либо хвост веера, который за ним кончается.
+                foreach ([$step > 0 ? $this->getTail($vertex, $other) : null, 'v:'.$other] as $key) {
+                    if ($key !== null && isset($linked[$key])) {
+                        return [$vertex, $linked[$key]];
+                    }
+                }
+            }
+        }
+
+        throw new LogicException('Каркас не касается внешнего поля.');
+    }
+
+    /**
+     * Хвост, который начинается в углу за этим соседом.
+     */
+    private function getTail(int $vertex, int $corner): ?string
+    {
+        return isset($this->place[$vertex][$corner]) ? $this->tail($vertex, $this->place[$vertex][$corner][0]) : null;
     }
 
     /**
@@ -194,7 +404,7 @@ final class HarnessDraft
             $changed = false;
 
             foreach (array_keys($rotation) as $node) {
-                if (isset($this->embedding->rotation[$node]) || count($rotation[$node]) !== 2) {
+                if (isset($this->vertexes[$node]) || count($rotation[$node]) !== 2) {
                     continue;
                 }
 
@@ -312,7 +522,21 @@ final class HarnessDraft
             }
         }
 
+        // У настоящей вершины открытое поле есть всегда, а вокруг пересечения
+        // могут быть захлопнуты все: тогда веер — весь круг, а где его
+        // разрезать, неважно.
         if ($start === null) {
+            if ($around === []) {
+                return;
+            }
+
+            $this->fans[$vertex] = [$around];
+            $this->tails[$vertex] = [intdiv(count($around), 2)];
+
+            foreach ($around as $index => $neighbour) {
+                $this->place[$vertex][$neighbour] = [0, $index];
+            }
+
             return;
         }
 
@@ -340,15 +564,17 @@ final class HarnessDraft
     }
 
     /**
-     * Подключить каждый хвост к той развилке веера, с которой дешевле.
+     * Подключить хвосты этих вершин к той развилке веера, с которой дешевле.
+     *
+     * @param list<int> $vertexes
      */
-    private function attach(): void
+    private function attach(array $vertexes): void
     {
         do {
             $better = false;
 
-            foreach ($this->fans as $vertex => $fans) {
-                foreach ($fans as $number => $fan) {
+            foreach ($vertexes as $vertex) {
+                foreach ($this->fans[$vertex] as $number => $fan) {
                     foreach (array_keys($fan) as $place) {
                         $previous = $this->tails[$vertex][$number];
 
@@ -388,9 +614,7 @@ final class HarnessDraft
         $edges = [];
 
         foreach ($vertexes as $vertex) {
-            foreach ($this->embedding->rotation[$vertex] as $neighbour) {
-                $edges[min($vertex, $neighbour).'-'.max($vertex, $neighbour)] = [min($vertex, $neighbour), max($vertex, $neighbour)];
-            }
+            $edges += array_fill_keys($this->edges[$vertex] ?? [], true);
         }
 
         foreach (array_keys($edges) as $edge) {
@@ -399,16 +623,52 @@ final class HarnessDraft
 
         $change();
 
-        foreach ($edges as [$a, $b]) {
-            $this->lay($a, $b);
+        foreach (array_keys($edges) as $edge) {
+            $this->lay($edge);
         }
     }
 
-    private function lay(int $a, int $b): void
+    private function lay(string $edge): void
     {
-        $route = $this->getRoute($a, $b);
-        $this->routes[$a.'-'.$b] = $route;
+        $chain = $this->crossed->chains[$edge];
+        $route = ['v:'.$chain[0]];
+
+        for ($i = 1; $i < count($chain); $i++) {
+            array_push($route, ...array_slice($this->getRoute($chain[$i - 1], $chain[$i]), 1));
+        }
+
+        if (count($chain) > 2) {
+            $route = self::cutLoops($route);
+        }
+
+        $this->routes[$edge] = $route;
         $this->count($route, 1);
+    }
+
+    /**
+     * @param non-empty-list<string> $route
+     *
+     * @return non-empty-list<string>
+     */
+    private static function cutLoops(array $route): array
+    {
+        $result = [];
+        $places = [];
+
+        foreach ($route as $node) {
+            if (isset($places[$node])) {
+                foreach (array_splice($result, $places[$node] + 1) as $loop) {
+                    unset($places[$loop]);
+                }
+
+                continue;
+            }
+
+            $places[$node] = count($result);
+            $result[] = $node;
+        }
+
+        return $result === [] ? $route : $result;
     }
 
     /**
