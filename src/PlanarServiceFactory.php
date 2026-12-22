@@ -152,7 +152,7 @@ final class PlanarServiceFactory
             $this->orthogonal(),
             $this->create(),
             new ShortestRoutingService(),
-            new TopologicalRoutingService(),
+            new TopologicalRoutingService($this->graph(), new TreeService($this->canvas(), $this->graph())),
             new SketchGeometryService(new OrthogonalCompactionService()),
             new TraceStraighteningService(),
             new LayeredSvgService(),

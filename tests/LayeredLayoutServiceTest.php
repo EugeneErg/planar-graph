@@ -9,6 +9,7 @@ use EugeneErg\Graphs\Aggregates\SliceAggregate;
 use EugeneErg\Graphs\ValueObjects\Orthogonal\LayeredDrawing;
 use EugeneErg\Graphs\ValueObjects\Orthogonal\LayerRouting;
 use EugeneErg\Graphs\ValueObjects\Point2D;
+use EugeneErg\Graphs\ValueObjects\SeededSlice;
 use EugeneErg\Graphs\ValueObjects\ZeroSlice;
 use PHPUnit\Framework\Attributes\DataProvider;
 
@@ -69,6 +70,27 @@ final class LayeredLayoutServiceTest extends AbstractTestCase
 
         self::assertCount(2, $drawing->layers);
         self::assertValid($graph, $drawing);
+    }
+
+    /**
+     * Остов слоя растёт по настоящему пути дорожек, поэтому неудачных
+     * исходов больше нет: K12 с разных срезов выходит длиной до 5000,
+     * а раньше доходил до 11109.
+     */
+    public function testNoSliceMakesTracesMuchLonger(): void
+    {
+        for ($seed = 1; $seed <= 7; $seed++) {
+            $drawing = self::factory()->layered()->connectionsToDrawing(self::complete(12), new SliceAggregate(new SeededSlice($seed)));
+            $length = 0.0;
+
+            foreach (array_merge(...array_map(array_values(...), $drawing->layers)) as $polyline) {
+                for ($i = 1; $i < count($polyline); $i++) {
+                    $length += abs($polyline[$i]->x - $polyline[$i - 1]->x) + abs($polyline[$i]->y - $polyline[$i - 1]->y);
+                }
+            }
+
+            self::assertLessThan(5500, $length, 'Срез '.$seed);
+        }
     }
 
     /**

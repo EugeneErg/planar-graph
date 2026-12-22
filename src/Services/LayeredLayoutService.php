@@ -11,7 +11,6 @@ use EugeneErg\Graphs\ValueObjects\Orthogonal\LayerRouting;
 use EugeneErg\Graphs\ValueObjects\Orthogonal\OrthogonalDrawing;
 use EugeneErg\Graphs\ValueObjects\Orthogonal\RoutingGrid;
 use EugeneErg\Graphs\ValueObjects\Point2D;
-use EugeneErg\Graphs\ValueObjects\SeededSlice;
 use EugeneErg\Graphs\ValueObjects\ZeroSlice;
 use Exception;
 
@@ -32,9 +31,6 @@ final readonly class LayeredLayoutService
      * площадками нужна хотя бы одна свободная линия.
      */
     private const int SCALE = 4;
-
-    /** Сколько укладок слоя перебирать (каждую — со своим зеркалом). */
-    private const int CANDIDATES = 4;
 
     public function __construct(
         private LayerService $layers,
@@ -112,21 +108,20 @@ final readonly class LayeredLayoutService
         $sketchYs = [];
 
         foreach ($upper as $layer) {
-            [$rotations, $order, $extra] = $this->getPlan($layer, $base->vertexes);
-            $sketch = null;
-
-            // Из укладок-кандидатов — та, при которой дорожки короче.
-            foreach ($rotations as $rotation) {
-                $candidate = new RoutingSketch($grid->pads, $frame);
-                $this->topology->route($candidate, $rotation, $order, $reroutePasses);
-
-                if ($sketch === null || $candidate->length() < $sketch->length()) {
-                    $sketch = $candidate;
-                }
+            if (array_filter($layer) === []) {
+                continue;
             }
 
-            if ($sketch === null) {
-                continue;
+            [$rotation, $edges, $extra] = $this->getPlan($layer, $base->vertexes);
+            $sketch = new RoutingSketch($grid->pads, $frame);
+            $mirrored = new RoutingSketch($grid->pads, $frame);
+            $this->topology->route($sketch, $rotation, $edges, false, $reroutePasses);
+            $this->topology->route($mirrored, $rotation, $edges, true, $reroutePasses);
+
+            // У самой большой ветви слоя два положения — берётся то, при
+            // котором дорожки короче.
+            if ($mirrored->length() < $sketch->length()) {
+                $sketch = $mirrored;
             }
 
             [$xs, $ys, $traces] = $this->sketchGeometry->layout($sketch);
@@ -224,20 +219,16 @@ final readonly class LayeredLayoutService
     }
 
     /**
-     * Укладка слоя и порядок его рёбер.
+     * Укладка слоя и его рёбра, короткие раньше.
      *
      * Несвязный слой сначала связывается вспомогательными рёбрами между
      * ближайшими вершинами кусков — мосты плоскости не нарушают, — иначе
      * один кусок мог бы запереть вершину другого.
      *
-     * Остов —
-     * кратчайший по расстоянию между площадками, и короткие рёбра идут
-     * раньше: короткая дорожка задаёт обход площадок так, как они стоят.
-     *
      * @param array<int, array<int, true>> $layer
      * @param array<int, Point2D> $positions где стоят площадки
      *
-     * @return array{list<array<int, list<int>>>, list<array{int, int}>, array<string, true>} укладки-кандидаты, порядок, вспомогательные рёбра
+     * @return array{array<int, list<int>>, list<array{int, int}>, array<string, true>} укладка, рёбра, вспомогательные рёбра
      *
      * @throws Exception
      */
@@ -271,21 +262,8 @@ final readonly class LayeredLayoutService
         }
 
         ksort($graph);
-        $rotations = [];
-
-        // Укладок у слоя бывает много, и неудобная для площадок заставляет
-        // дорожки огибать чужие площадки. Перебираются несколько — разные
-        // выборы среза и каждая со своим зеркалом; повторы отбрасываются.
-        for ($seed = 0; $seed < self::CANDIDATES; $seed++) {
-            $slice = new SliceAggregate($seed === 0 ? new ZeroSlice() : new SeededSlice($seed));
-            // Кусок один: вспомогательные рёбра уже всё связали.
-            $rotation = $this->planar->connectionsToEmbeddings($graph, $slice)[0]->rotation;
-
-            foreach ([$rotation, array_map(array_reverse(...), $rotation)] as $candidate) {
-                $rotations[serialize($candidate)] = $candidate;
-            }
-        }
-
+        // Кусок один: вспомогательные рёбра уже всё связали.
+        $rotation = $this->planar->connectionsToEmbeddings($graph, new SliceAggregate(new ZeroSlice()))[0]->rotation;
         $edges = [];
 
         foreach ($graph as $a => $neighbours) {
@@ -298,38 +276,7 @@ final readonly class LayeredLayoutService
 
         usort($edges, static fn (array $x, array $y): int => [$length(...$x), $x] <=> [$length(...$y), $y]);
 
-        // Остов по Краскалу: сначала он, потом остальные, короткие раньше.
-        $parent = [];
-        $tree = [];
-        $rest = [];
-
-        foreach ($edges as [$a, $b]) {
-            $rootA = self::findRoot($parent, $a);
-            $rootB = self::findRoot($parent, $b);
-
-            if ($rootA !== $rootB) {
-                $parent[$rootA] = $rootB;
-                $tree[] = [$a, $b];
-            } else {
-                $rest[] = [$a, $b];
-            }
-        }
-
-        return [array_values($rotations), [...$tree, ...$rest], $extra];
-    }
-
-    /**
-     * Корень вершины в лесу Краскала.
-     *
-     * @param array<int, int> $parent
-     */
-    private static function findRoot(array $parent, int $vertex): int
-    {
-        while (isset($parent[$vertex]) && $parent[$vertex] !== $vertex) {
-            $vertex = $parent[$vertex];
-        }
-
-        return $vertex;
+        return [$rotation, $edges, $extra];
     }
 
     /**
