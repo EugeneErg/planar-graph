@@ -174,6 +174,23 @@ $drawing = $factory->orthogonal()->connectionsToDrawing($connections, new SliceA
 на сетке только четыре стороны. Рёбра подходят к краю прямоугольника,
 `$drawing->boxes` — его углы.
 
+### Рисунок жгутом
+
+Когда рёбра — провода, их удобно вести вместе, как проводку: общими
+трассами, с развилками у приборов. Каждый провод остаётся своей линией,
+и его можно проследить от конца до конца:
+
+```php
+$svg = $factory->harness()->connectionsToSvg($connections, new SliceAggregate(new ZeroSlice()), 0.8);
+$drawing = $factory->harness()->connectionsToDrawing($connections, new SliceAggregate(new ZeroSlice()), 1.0);
+```
+
+или `php examples/harness.php Big1 1 > big1-harness.svg`. Последнее число — сила
+стягивания: 0 — прямые рёбра, 1 — всё, что можно, собрано в общие трассы.
+Чем она больше, тем короче трассы и длиннее сами провода; `$drawing->trench`
+и `$drawing->wire` — эти длины. Провода не пересекаются и не проходят через
+чужие вершины. Граф должен быть плоским, иначе — `NotPlanarGraphException`.
+
 Срез (`SliceInterface`) выбирает, какая из возможных укладок строится:
 `ZeroSlice` берёт первый вариант на каждой развилке, `RandomSlice` — случайный,
 `ConstSlice` повторяет ранее найденный путь. Так перебираются разные укладки
