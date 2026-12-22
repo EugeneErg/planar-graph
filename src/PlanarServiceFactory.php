@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace EugeneErg\Graphs;
 
-use EugeneErg\Graphs\Services\ArcService;
 use EugeneErg\Graphs\Services\ArenaGeometry;
 use EugeneErg\Graphs\Services\BallCameraService;
 use EugeneErg\Graphs\Services\BallGeometryService;
@@ -20,6 +19,7 @@ use EugeneErg\Graphs\Services\EdgeService;
 use EugeneErg\Graphs\Services\EmbeddingService;
 use EugeneErg\Graphs\Services\EvenRelaxation;
 use EugeneErg\Graphs\Services\EyeFigureService;
+use EugeneErg\Graphs\Services\FieldOrderService;
 use EugeneErg\Graphs\Services\FrameService;
 use EugeneErg\Graphs\Services\GeometryService;
 use EugeneErg\Graphs\Services\GraphService;
@@ -81,7 +81,7 @@ final class PlanarServiceFactory
             new TreeService($canvas, $graph),
             $edge,
             new VertexService($graph, $edge),
-            new ArcService(),
+            new FieldOrderService(),
             $this->coordinate(),
             $relaxation ?? $this->relaxation(),
             $this->geometry(),

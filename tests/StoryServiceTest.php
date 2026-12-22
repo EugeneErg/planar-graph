@@ -45,7 +45,7 @@ final class StoryServiceTest extends AbstractTestCase
             // алгоритм записывает ветви на обратном ходу рекурсии, и рассказ
             // разворачивает их в цикл «запер — залил — вырезал», где каждая
             // и показывается.
-            if ($kind === StageKind::Order || $kind === StageKind::Branch || self::isArcStage($kind)) {
+            if ($kind === StageKind::Order || $kind === StageKind::Branch) {
                 continue;
             }
 
@@ -90,7 +90,6 @@ final class StoryServiceTest extends AbstractTestCase
             StageKind::Components, StageKind::Branches => count(array_filter($stage->groups)) < 2,
             StageKind::ArticulationVertexes, StageKind::OuterFace => $stage->highlight === [],
             StageKind::Order, StageKind::Branch => true,
-            StageKind::Arc, StageKind::Postpone, StageKind::Absorb, StageKind::Merge => true,
             default => false,
         };
     }
@@ -117,24 +116,8 @@ final class StoryServiceTest extends AbstractTestCase
         }
 
         foreach (StageKind::cases() as $kind) {
-            // Объединение отложенных — случай, когда укладывать больше нечего.
-            // Ни на одной фикстуре он не встречается: отложенное всякий раз
-            // накрывает обычная дуга.
-            if ($kind === StageKind::Merge) {
-                continue;
-            }
-
             self::assertArrayHasKey($kind->value, $kinds, sprintf('Не рассказан этап «%s».', $kind->value));
         }
-    }
-
-    /**
-     * Как ложатся дуги, рассказывает новый конвейер (`InstructionService`),
-     * а не этот.
-     */
-    private static function isArcStage(StageKind $kind): bool
-    {
-        return in_array($kind, [StageKind::Arc, StageKind::Postpone, StageKind::Absorb, StageKind::Merge], true);
     }
 
     /**

@@ -17,7 +17,6 @@ use EugeneErg\Graphs\ValueObjects\Embedding;
 use EugeneErg\Graphs\ValueObjects\Graph;
 use EugeneErg\Graphs\ValueObjects\Point2D;
 use EugeneErg\Graphs\ValueObjects\StageKind;
-use EugeneErg\Graphs\ValueObjects\Topology;
 use EugeneErg\Graphs\ValueObjects\Tree;
 use EugeneErg\Graphs\ValueObjects\TreeEdge;
 use Exception;
@@ -41,7 +40,7 @@ readonly class PlanarService
         private TreeService $treeService,
         private EdgeService $edgeService,
         private VertexService $vertexService,
-        private ArcService $arcService,
+        private FieldOrderService $fieldOrder,
         private CoordinateService $coordinateService,
         private RelaxationInterface $relaxation,
         private GeometryService $geometry,
@@ -249,8 +248,7 @@ readonly class PlanarService
         }
 
         [$outerEdge, $faces] = $part;
-        $arcs = $this->arcService->createArcs($faces, $outerEdge);
-        $coordinates = $this->coordinateService->getCoordinates(new Topology($outerEdge, $arcs), $radius);
+        $coordinates = $this->coordinateService->getOuterCoordinates($outerEdge, $radius);
 
         return [
             'outer' => $outerEdge,
@@ -408,13 +406,46 @@ readonly class PlanarService
      */
     private function getComponentFrames(Edge $outerEdge, array $faces, float $radius, ?Trace $trace = null): array
     {
-        $arcs = $this->arcService->createArcs($faces, $outerEdge, $trace);
-        $coordinates = $this->coordinateService->getCoordinates(new Topology($outerEdge, $arcs), $radius, trace: $trace);
+        if ($trace !== null) {
+            $this->traceBuild($trace, $outerEdge, $faces);
+        }
+
+        $coordinates = $this->coordinateService->getOuterCoordinates($outerEdge, $radius);
         $barycentric = $this->coordinateService->getBarycentricCoordinates($outerEdge, $faces, $coordinates);
 
-        // Кадры начинаются сразу с Татта: раскладка дугами — только порядок
-        // полей, своих мест у внутренних вершин в ней нет.
         return $this->relaxation->relaxSteps($outerEdge, $faces, $barycentric);
+    }
+
+    /**
+     * Журнал: внешняя грань, потом поля по одному. У каждого шага — все
+     * уложенные вершины, обход, который он прокладывает (по нему видно, какие
+     * рёбра уже легли), и само поле.
+     *
+     * @param Edge[] $faces
+     */
+    private function traceBuild(Trace $trace, Edge $outerEdge, array $faces): void
+    {
+        $order = $this->fieldOrder->getOrder($outerEdge, $faces);
+        $walk = array_values($outerEdge->vertexes);
+        $laid = array_fill_keys($walk, true);
+        $trace->add(StageKind::Order, sprintf('Порядок полей определён: полей — %d', count($order)));
+        // Внешняя грань — замкнутый обход, первая вершина повторяется.
+        $trace->add(
+            StageKind::Build,
+            sprintf('Кладём внешнюю грань на окружность: %s', implode(' - ', $walk)),
+            [array_keys($laid), [...$walk, ...array_slice($walk, 0, 1)], $walk],
+        );
+
+        foreach ($order as $number => [$face, $path]) {
+            $added = array_keys(array_diff_key(array_flip($path), $laid));
+            $laid += array_fill_keys($added, true);
+            $trace->add(
+                StageKind::Build,
+                sprintf('Добавляем поле %d: %s', $number + 1, implode(' - ', $face->vertexes)),
+                [array_keys($laid), $path, $face->vertexes],
+                $added,
+            );
+        }
     }
 
     /**

@@ -4,19 +4,15 @@ declare(strict_types=1);
 
 namespace EugeneErg\Graphs\Services;
 
-use EugeneErg\Graphs\Aggregates\Trace;
 use EugeneErg\Graphs\Aggregates\TutteSystem;
 use EugeneErg\Graphs\ValueObjects\Edge;
 use EugeneErg\Graphs\ValueObjects\Point2D;
-use EugeneErg\Graphs\ValueObjects\StageKind;
-use EugeneErg\Graphs\ValueObjects\Topology;
 
 /**
  * Начальная расстановка вершин плоской укладки.
  *
- * Внешняя грань ложится на окружность, порядок дуг пишется в журнал (по
- * нему собирается рассказ), а места внутренних вершин даёт барицентрическая
- * укладка Татта.
+ * Внешняя грань ложится на окружность, а места внутренних вершин даёт
+ * барицентрическая укладка Татта.
  * Такая раскладка планарна, но неровна; разводит её расслабление
  * (`RelaxationInterface`), которое здесь не живёт.
  */
@@ -27,56 +23,13 @@ final readonly class CoordinateService
     }
 
     /**
+     * Внешняя грань на окружности: с неё начинается укладка.
+     *
      * @return array<int, Point2D>
      */
-    public function getCoordinates(
-        Topology $topology,
-        float $radius,
-        ?Point2D $center = null,
-        ?Trace $trace = null,
-    ): array {
-        $result = $this->getCircle($topology->outerEdge->vertexes, $radius, $center);
-        // Вторая группа — обход, который прокладывает этот шаг: по нему
-        // отрисовка узнаёт, какие рёбра уже легли, а значит и в каком порядке
-        // поля укладывались на самом деле. Внешняя грань — замкнутый обход,
-        // поэтому первая вершина повторяется в конце.
-        $trace?->add(
-            StageKind::Build,
-            sprintf('Кладём внешнюю грань на окружность: %s', implode(' - ', $topology->outerEdge->vertexes)),
-            [array_keys($result), [...$topology->outerEdge->vertexes, ...array_slice($topology->outerEdge->vertexes, 0, 1)]],
-        );
-
-        // Внутренние вершины — пока в середине круга: где им стоять, решает
-        // Татт, а ему начальное место не нужно. Раньше они вешались на
-        // кривые Безье вдоль дуг, но вложенные дуги ложились всё более
-        // узкими полосками, и в тесных местах полоска выходила за свою
-        // область — с пересечениями, которые Татт уже не видел.
-        $middle = $center ?? new Point2D();
-
-        foreach ($topology->arcs as $number => $arc) {
-            $added = [];
-
-            foreach (array_merge(...$arc->vertexes) as $vertex) {
-                if (! isset($result[$vertex])) {
-                    $result[$vertex] = $middle;
-                    $added[] = $vertex;
-                }
-            }
-
-            // Поля ложатся по одному, и каждое видно отдельным шагом.
-            $trace?->add(
-                StageKind::Build,
-                sprintf(
-                    'Добавляем поле %d: %s',
-                    $number + 1,
-                    implode(' - ', array_merge(...$arc->vertexes)),
-                ),
-                [array_keys($result), array_merge(...$arc->vertexes)],
-                $added,
-            );
-        }
-
-        return $result;
+    public function getOuterCoordinates(Edge $outerEdge, float $radius, ?Point2D $center = null): array
+    {
+        return $this->getCircle($outerEdge->vertexes, $radius, $center);
     }
 
     /**
@@ -99,11 +52,10 @@ final readonly class CoordinateService
      * каждая внутренняя вершина садится в среднее своих соседей — по весам
      * из `TutteBaseService`, с которыми ничего не сжимается.
      *
-     * Место внутренних вершин во входных координатах неважно: система
-     * решается точно, сразу для всех.
+     * Система решается точно, сразу для всех вершин.
      *
      * @param Edge[] $edges внутренние грани
-     * @param array<int, Point2D> $coordinates
+     * @param array<int, Point2D> $coordinates места вершин внешней грани
      *
      * @return array<int, Point2D>
      */

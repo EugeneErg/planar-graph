@@ -9,8 +9,6 @@ use EugeneErg\Graphs\ValueObjects\Instruction\Biconnected;
 use EugeneErg\Graphs\ValueObjects\Instruction\Build;
 use EugeneErg\Graphs\ValueObjects\Instruction\Contour;
 use EugeneErg\Graphs\ValueObjects\Instruction\Straighten;
-use EugeneErg\Graphs\ValueObjects\Instruction\Postpone;
-use EugeneErg\Graphs\ValueObjects\Instruction\Cover;
 use EugeneErg\Graphs\ValueObjects\Instruction\Cut;
 use EugeneErg\Graphs\ValueObjects\Instruction\Fill;
 use EugeneErg\Graphs\ValueObjects\Instruction\Graph;
@@ -168,13 +166,9 @@ final readonly class InstructionService
     }
 
     /**
-     * Этап пятый: укладка собирается из полей так, как её собирает
-     * алгоритм (`ArcService::createArcs`, `CoordinateService::getCoordinates`).
-     * Внешняя грань ложится на окружность. Дальше то, что ложится легко: поле
-     * прилегает к границе участком, и его свободная сторона ложится дугой.
-     * Поле, прилегающее одним ребром, откладывается. Отложенные ложатся
-     * вместе — когда их накрыла обычная дуга или когда укладывать больше
-     * нечего и их объединяют. Потом укладка выпрямляется и расслабляется.
+     * Этап пятый: укладка собирается из полей в том порядке, в каком они
+     * ложатся (`FieldOrderService`): внешняя грань на окружность, потом поле
+     * за полем внутрь. Потом укладка выпрямляется и расслабляется.
      * Куски собираются одновременно.
      *
      * @param \EugeneErg\Graphs\ValueObjects\Stage[] $stages
@@ -195,28 +189,13 @@ final readonly class InstructionService
             }
         }
 
-        $events = [];
-        $outer = [];
+        $laid = [];
 
         foreach ($stages as $stage) {
-            $first = array_values(array_map(intval(...), $stage->groups[0] ?? []));
+            $face = array_values(array_map(intval(...), $stage->groups[2] ?? []));
 
-            if ($first === []) {
-                continue;
-            }
-
-            $part = $owner[$first[0]] ?? 0;
-
-            if ($stage->kind === StageKind::Build && ! isset($outer[$part])) {
-                // Первый шаг построения — внешняя грань на окружности. Он идёт
-                // после того, как дуги найдены, но ложится первым.
-                $outer[$part] = ['outer', [array_values(array_unique(array_map(intval(...), $stage->groups[1] ?? [])))], []];
-            } elseif (in_array($stage->kind, [StageKind::Arc, StageKind::Postpone, StageKind::Absorb, StageKind::Merge], true)) {
-                $events[$part][] = [
-                    $stage->kind->value,
-                    array_map(static fn (array $face): array => array_values(array_map(intval(...), $face)), $stage->groups),
-                    array_values(array_map(intval(...), $stage->highlight)),
-                ];
+            if ($stage->kind === StageKind::Build && $face !== []) {
+                $laid[$owner[$face[0]] ?? 0][] = $face;
             }
         }
 
@@ -232,50 +211,18 @@ final readonly class InstructionService
 
             $list = [];
 
-            foreach (array_merge(isset($outer[$number]) ? [$outer[$number]] : [], $events[$number] ?? []) as [$kind, $group, $edge]) {
-                $taken = [];
+            foreach ($laid[$number] ?? [] as $face) {
+                $arena = $this->findField($face, $waiting);
 
-                foreach ($group as $face) {
-                    $arena = $this->findField($face, $waiting);
-
-                    if ($arena !== null) {
-                        $taken[$arena] = $waiting[$arena];
-                        unset($waiting[$arena]);
-                    }
+                if ($arena !== null) {
+                    $list[] = new Step(new Build($arena, $waiting[$arena]));
+                    unset($waiting[$arena]);
                 }
-
-                if ($taken === []) {
-                    continue;
-                }
-
-                if ($kind === StageKind::Postpone->value) {
-                    // Отложенное ещё не легло: оно ждёт в очереди.
-                    foreach ($taken as $arena => $walk) {
-                        $list[] = new Step(new Postpone((string) $arena, $walk, $edge[0] ?? 0, $edge[1] ?? 0));
-                        $waiting[$arena] = $walk;
-                    }
-
-                    continue;
-                }
-
-                if (count($taken) === 1) {
-                    $arena = (string) array_key_first($taken);
-                    $list[] = new Step(new Build($arena, $taken[$arena]));
-
-                    continue;
-                }
-
-                $list[] = new Step(new Cover(
-                    array_combine(array_map(strval(...), array_keys($taken)), array_values($taken)),
-                    $kind === StageKind::Merge->value,
-                ));
             }
 
             // Если поле так и не попало в журнал сборки, оно всё равно ложится.
             foreach ($waiting as $arena => $walk) {
-                if (! $this->isPostponed($list, (string) $arena)) {
-                    $list[] = new Step(new Build((string) $arena, $walk));
-                }
+                $list[] = new Step(new Build((string) $arena, $walk));
             }
 
             $list[] = new Step(new Straighten());
@@ -284,30 +231,6 @@ final readonly class InstructionService
         }
 
         return $result;
-    }
-
-    /**
-     * Поле, которое отложили и так и не уложили.
-     *
-     * @param Step[] $steps
-     */
-    private function isPostponed(array $steps, string $arena): bool
-    {
-        $postponed = false;
-
-        foreach ($steps as $step) {
-            $action = $step->action;
-
-            if ($action instanceof Postpone && $action->arena === $arena) {
-                $postponed = true;
-            } elseif (($action instanceof Build && $action->arena === $arena)
-                || ($action instanceof Cover && isset($action->fields[$arena]))
-            ) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**

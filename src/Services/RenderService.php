@@ -7,8 +7,6 @@ namespace EugeneErg\Graphs\Services;
 use EugeneErg\Graphs\Aggregates\Board;
 use EugeneErg\Graphs\ValueObjects\Instruction\Contour;
 use EugeneErg\Graphs\ValueObjects\Instruction\Straighten;
-use EugeneErg\Graphs\ValueObjects\Instruction\Postpone;
-use EugeneErg\Graphs\ValueObjects\Instruction\Cover;
 use EugeneErg\Graphs\ValueObjects\Instruction\Cut;
 use EugeneErg\Graphs\ValueObjects\Instruction\Fill;
 use EugeneErg\Graphs\ValueObjects\Instruction\Build;
@@ -340,22 +338,13 @@ final class RenderService
 
         $this->runGlue($answers, $measures);
 
-        $postpones = array_values(array_filter(
-            $answers,
-            static fn (Placement $placement): bool => $placement->action instanceof Postpone,
-        ));
-
-        if ($postpones !== []) {
-            $this->runBuilds($postpones, StageKind::Postpone);
-        }
-
         $builds = array_values(array_filter(
             $answers,
-            static fn (Placement $placement): bool => $placement->action instanceof Build || $placement->action instanceof Cover,
+            static fn (Placement $placement): bool => $placement->action instanceof Build,
         ));
 
         if ($builds !== []) {
-            $this->runBuilds($builds, StageKind::Build);
+            $this->runBuilds($builds);
         }
 
         $straightens = array_values(array_filter(
@@ -503,39 +492,35 @@ final class RenderService
     }
 
     /**
-     * Сборка: поле загорается целиком и ложится в укладку — или, если лечь
-     * не может, отходит ждать к краю. Несколько полей, легших вместе,
-     * загораются вместе.
+     * Сборка: поле загорается целиком и ложится в укладку. Поля разных
+     * кусков ложатся одновременно.
      *
      * @param Placement[] $builds
      */
-    private function runBuilds(array $builds, StageKind $kind): void
+    private function runBuilds(array $builds): void
     {
         $fields = [];
 
         foreach ($builds as $placement) {
             $action = $placement->action;
-            $arenas = match (true) {
-                $action instanceof Build, $action instanceof Postpone => [$action->arena],
-                $action instanceof Cover => array_map(strval(...), array_keys($action->fields)),
-                default => [],
-            };
 
-            foreach ($arenas as $arena) {
-                foreach ($this->board->getVertexes()[$arena] ?? [] as $key) {
-                    $fields[$key] = true;
-                }
+            if (! $action instanceof Build) {
+                continue;
+            }
 
-                foreach ($this->board->getEdges()[$arena] ?? [] as [$key]) {
-                    $fields[$key] = true;
-                }
+            foreach ($this->board->getVertexes()[$action->arena] ?? [] as $key) {
+                $fields[$key] = true;
+            }
+
+            foreach ($this->board->getEdges()[$action->arena] ?? [] as [$key]) {
+                $fields[$key] = true;
             }
         }
 
-        $this->record($kind, self::BEAT_WEIGHT, $fields);
-        $this->record($kind, self::MARK_WEIGHT, $fields);
+        $this->record(StageKind::Build, self::BEAT_WEIGHT, $fields);
+        $this->record(StageKind::Build, self::MARK_WEIGHT, $fields);
         array_walk($builds, $this->move(...));
-        $this->record($kind, self::ACT_WEIGHT);
+        $this->record(StageKind::Build, self::ACT_WEIGHT);
     }
 
     /**
