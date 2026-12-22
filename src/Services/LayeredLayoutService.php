@@ -9,6 +9,7 @@ use EugeneErg\Graphs\Aggregates\SliceAggregate;
 use EugeneErg\Graphs\ValueObjects\Orthogonal\LayeredDrawing;
 use EugeneErg\Graphs\ValueObjects\Orthogonal\LayerRouting;
 use EugeneErg\Graphs\ValueObjects\Orthogonal\OrthogonalDrawing;
+use EugeneErg\Graphs\ValueObjects\Orthogonal\PadSize;
 use EugeneErg\Graphs\ValueObjects\Orthogonal\RoutingGrid;
 use EugeneErg\Graphs\ValueObjects\Point2D;
 use EugeneErg\Graphs\ValueObjects\ZeroSlice;
@@ -44,6 +45,7 @@ final readonly class LayeredLayoutService
         private FreeRoutingService $free,
         private SketchGeometryService $sketchGeometry,
         private TraceStraighteningService $straightening,
+        private PadSizeService $padSize,
         private LayeredSvgService $svg,
     ) {
     }
@@ -64,6 +66,9 @@ final readonly class LayeredLayoutService
      *     лишний слой, в долях суммы расстояний между соединёнными
      *     площадками. INF — слоёв не больше, чем при разборе; чем меньше
      *     число, тем охотнее добавляются слои и тем короче дорожки
+     * @param array<int, PadSize> $sizes наименьшие размеры площадок в шагах
+     *     дорожек. Рисунок под них раздвигается, поэтому с `$pitch`, где
+     *     ничего двигать нельзя, размеры не задаются
      *
      * @throws Exception
      */
@@ -74,8 +79,9 @@ final readonly class LayeredLayoutService
         ?array $places = null,
         ?float $pitch = null,
         float $layerPrice = INF,
+        array $sizes = [],
     ): LayeredDrawing {
-        $drawing = $this->draw($connections, $slice, $routing, $places, $pitch, $layerPrice);
+        $drawing = $this->draw($connections, $slice, $routing, $places, $pitch, $layerPrice, $sizes);
 
         if ($places === null || $places === [] || $pitch === null) {
             return $drawing;
@@ -96,14 +102,42 @@ final readonly class LayeredLayoutService
     }
 
     /**
-     * Рисунок в шагах сетки.
+     * Рисунок в шагах сетки, площадки — нужного размера.
      *
+     * @param array<int, array<int, true>> $connections
+     * @param array<int, Point2D>|null $places
+     * @param array<int, PadSize> $sizes
+     *
+     * @throws Exception
+     */
+    private function draw(
+        array $connections,
+        SliceAggregate $slice,
+        LayerRouting $routing,
+        ?array $places,
+        ?float $pitch,
+        float $layerPrice,
+        array $sizes,
+    ): LayeredDrawing {
+        if ($sizes !== [] && ($pitch !== null || array_diff_key($sizes, $connections) !== [])) {
+            throw new InvalidArgumentException(
+                'Размеры задаются только вершинам графа и без шага дорожек: под размеры рисунок раздвигается,'
+                .' а с шагом площадки стоят на месте.',
+            );
+        }
+
+        $drawing = $this->route($connections, $slice, $routing, $places, $pitch, $layerPrice);
+
+        return $sizes === [] ? $drawing : $this->padSize->fit($drawing, $sizes);
+    }
+
+    /**
      * @param array<int, array<int, true>> $connections
      * @param array<int, Point2D>|null $places
      *
      * @throws Exception
      */
-    private function draw(
+    private function route(
         array $connections,
         SliceAggregate $slice,
         LayerRouting $routing,
@@ -149,6 +183,7 @@ final readonly class LayeredLayoutService
     /**
      * @param array<int, array<int, true>> $connections
      * @param array<int, Point2D>|null $places
+     * @param array<int, PadSize> $sizes
      *
      * @throws Exception
      */
@@ -159,8 +194,9 @@ final readonly class LayeredLayoutService
         ?array $places = null,
         ?float $pitch = null,
         float $layerPrice = INF,
+        array $sizes = [],
     ): string {
-        return $this->svg->render($this->draw($connections, $slice, $routing, $places, $pitch, $layerPrice));
+        return $this->svg->render($this->draw($connections, $slice, $routing, $places, $pitch, $layerPrice, $sizes));
     }
 
     /**

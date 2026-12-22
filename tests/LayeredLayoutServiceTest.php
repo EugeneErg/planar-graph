@@ -8,6 +8,7 @@ use DOMDocument;
 use EugeneErg\Graphs\Aggregates\SliceAggregate;
 use EugeneErg\Graphs\ValueObjects\Orthogonal\LayeredDrawing;
 use EugeneErg\Graphs\ValueObjects\Orthogonal\LayerRouting;
+use EugeneErg\Graphs\ValueObjects\Orthogonal\PadSize;
 use EugeneErg\Graphs\ValueObjects\Point2D;
 use EugeneErg\Graphs\ValueObjects\SeededSlice;
 use EugeneErg\Graphs\ValueObjects\ZeroSlice;
@@ -323,6 +324,80 @@ final class LayeredLayoutServiceTest extends AbstractTestCase
         yield 'меньше нуля' => [-0.1, LayerRouting::Exact];
         yield 'не число' => [NAN, LayerRouting::Exact];
         yield 'способ «коротко»' => [0.5, LayerRouting::Short];
+    }
+
+    /**
+     * Площадки — не меньше заданных, дорожки по-прежнему верны и упираются
+     * в край, а лишнего площадка берёт, только если этого требуют выходы.
+     *
+     * @param array<int, array<int, true>> $graph
+     * @param array<int, Point2D>|null $places
+     */
+    #[DataProvider('getSized')]
+    public function testPadsFitTheirSizes(array $graph, ?array $places, LayerRouting $routing): void
+    {
+        $sizes = [];
+
+        foreach (array_keys($graph) as $index => $vertex) {
+            $sizes[$vertex] = new PadSize(3 + $index * 7 % 11, 2 + $index * 5 % 4);
+        }
+
+        $drawing = self::factory()->layered()->connectionsToDrawing(
+            $graph,
+            new SliceAggregate(new ZeroSlice()),
+            $routing,
+            places: $places,
+            sizes: $sizes,
+        );
+        // Своими местами первый слой рисуется ортогонально, от середины площадки.
+        self::assertValid($graph, $drawing, $places === null ? 1 : 0);
+
+        foreach ($sizes as $vertex => $size) {
+            [$low, $high] = $drawing->pads[$vertex];
+            self::assertGreaterThanOrEqual($size->width - 1e-6, $high->x - $low->x);
+            self::assertGreaterThanOrEqual($size->height - 1e-6, $high->y - $low->y);
+
+            if (count($graph[$vertex]) < 2) {
+                self::assertEqualsWithDelta($size->width, $high->x - $low->x, 1e-6);
+                self::assertEqualsWithDelta($size->height, $high->y - $low->y, 1e-6);
+            }
+        }
+    }
+
+    /**
+     * @return iterable<string, array{array<int, array<int, true>>, array<int, Point2D>|null, LayerRouting}>
+     */
+    public static function getSized(): iterable
+    {
+        [$sensor, $places] = self::getSensor();
+
+        foreach (LayerRouting::cases() as $routing) {
+            yield 'датчик, '.$routing->name => [$sensor, null, $routing];
+            yield 'датчик на местах, '.$routing->name => [$sensor, $places, $routing];
+            yield 'K9, '.$routing->name => [self::complete(9), null, $routing];
+            yield 'Big1, '.$routing->name => [self::getBig1(), null, $routing];
+            yield 'одна вершина, '.$routing->name => [[4 => []], [4 => new Point2D(0, 0)], $routing];
+
+            for ($seed = 1; $seed <= 15; $seed++) {
+                $graph = (new RandomGraphs($seed))->nonPlanar()[1];
+
+                yield 'случайный '.$seed.', '.$routing->name => [$graph, self::getScattered(array_keys($graph), $seed), $routing];
+            }
+        }
+    }
+
+    public function testSizesNeedRoom(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('без шага дорожек');
+        self::factory()->layered()->connectionsToDrawing(
+            [0 => [1 => true], 1 => [0 => true]],
+            new SliceAggregate(new ZeroSlice()),
+            LayerRouting::Short,
+            places: [new Point2D(0, 0), new Point2D(10, 0)],
+            pitch: 0.5,
+            sizes: [0 => new PadSize(4, 2)],
+        );
     }
 
     /**

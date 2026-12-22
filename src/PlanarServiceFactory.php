@@ -40,6 +40,7 @@ use EugeneErg\Graphs\Services\OrthogonalCompactionService;
 use EugeneErg\Graphs\Services\OrthogonalLayoutService;
 use EugeneErg\Graphs\Services\OrthogonalShapeService;
 use EugeneErg\Graphs\Services\OrthogonalSvgService;
+use EugeneErg\Graphs\Services\PadSizeService;
 use EugeneErg\Graphs\Services\PlaceService;
 use EugeneErg\Graphs\Services\PlanarAnimationService;
 use EugeneErg\Graphs\Services\PlanarService;
@@ -171,6 +172,7 @@ final class PlanarServiceFactory
             new FreeRoutingService($paths),
             new SketchGeometryService(new OrthogonalCompactionService()),
             new TraceStraighteningService(),
+            new PadSizeService(),
             new LayeredSvgService(),
         );
     }
