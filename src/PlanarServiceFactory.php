@@ -44,12 +44,14 @@ use EugeneErg\Graphs\Services\PlanarService;
 use EugeneErg\Graphs\Services\RelaxationInterface;
 use EugeneErg\Graphs\Services\ScriptService;
 use EugeneErg\Graphs\Services\ShortestRoutingService;
+use EugeneErg\Graphs\Services\ShiftService;
 use EugeneErg\Graphs\Services\SketchGeometryService;
 use EugeneErg\Graphs\Services\StoryService;
 use EugeneErg\Graphs\Services\SvgService;
 use EugeneErg\Graphs\Services\TopologicalRoutingService;
 use EugeneErg\Graphs\Services\TraceStraighteningService;
 use EugeneErg\Graphs\Services\TreeService;
+use EugeneErg\Graphs\Services\TutteBaseService;
 use EugeneErg\Graphs\Services\TutteWeightsRelaxation;
 use EugeneErg\Graphs\Services\VertexService;
 use EugeneErg\Graphs\Services\WireOrderService;
@@ -180,10 +182,15 @@ final class PlanarServiceFactory
             new FrameService(),
             new EmbeddingService(),
             $this->coordinate(),
-            new TutteWeightsRelaxation($this->geometry(), $this->motion(), tolerance: $tolerance),
+            new TutteWeightsRelaxation($this->geometry(), $this->motion(), $this->tutteBase(), tolerance: $tolerance),
             new HarnessGeometryService($this->geometry(), new WireOrderService()),
             new HarnessSvgService(),
         );
+    }
+
+    public function tutteBase(): TutteBaseService
+    {
+        return new TutteBaseService(new ShiftService());
     }
 
     public function canvas(): CanvasService
@@ -230,7 +237,7 @@ final class PlanarServiceFactory
 
     public function coordinate(): CoordinateService
     {
-        return new CoordinateService($this->geometry(), $this->clearance());
+        return new CoordinateService($this->tutteBase());
     }
 
     /**
@@ -248,6 +255,7 @@ final class PlanarServiceFactory
         return new TutteWeightsRelaxation(
             $this->geometry(),
             $this->motion(),
+            $this->tutteBase(),
             $polish ? $this->evenRelaxation($accuracy) : null,
             tolerance: $tolerance,
         );

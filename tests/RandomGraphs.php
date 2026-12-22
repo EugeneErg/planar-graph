@@ -75,6 +75,46 @@ final readonly class RandomGraphs
     }
 
     /**
+     * Самое неудобное для укладки: куски, которые держатся за остальное двумя
+     * соединёнными вершинами, один в другом. Именно их Татт с равными весами
+     * сжимал до точности чисел.
+     *
+     * @return array<int, array<int, true>>
+     */
+    public function nested(int $steps): array
+    {
+        $edges = [];
+        $this->add($edges, 0, 1);
+        $this->add($edges, 1, 2);
+        $this->add($edges, 0, 2);
+        $count = 3;
+
+        for ($step = 0; $step < $steps; $step++) {
+            // Половина — на последние рёбра: так вложения выходят глубже.
+            $places = array_values($edges);
+            $from = $this->random->getInt(0, 1) === 0 ? 0 : max(0, count($places) - 4);
+            [$a, $b] = $places[$this->random->getInt($from, count($places) - 1)];
+            $kind = $this->random->getInt(0, 2);
+            $this->add($edges, $a, $count);
+            $last = $kind === 0 ? $count : $count + 1;
+
+            if ($kind > 0) {
+                $this->add($edges, $count, $last);
+            }
+
+            if ($kind === 2) {
+                $this->add($edges, $a, $last);
+                $this->add($edges, $count, $b);
+            }
+
+            $this->add($edges, $last, $b);
+            $count = $last + 1;
+        }
+
+        return $this->relabel($count, $edges);
+    }
+
+    /**
      * @return array{int, array<string, array{int, int}>}
      */
     private function complete(int $count): array

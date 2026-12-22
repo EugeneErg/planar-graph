@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Graphs\Services;
 
+use EugeneErg\Graphs\Aggregates\TutteSystem;
 use EugeneErg\Graphs\ValueObjects\Edge;
 use EugeneErg\Graphs\ValueObjects\Point2D;
 use Generator;
@@ -14,8 +15,9 @@ use Generator;
  * @phpstan-type Model array{
  *     free: list<int>,
  *     outer: list<int>,
- *     links: list<array{int, int, int, int}>,
- *     around: list<list<array{int, int}>>,
+ *     links: list<array{int, int, float, float}>,
+ *     system: TutteSystem,
+ *     around: list<list<array{int, int, float}>>,
  *     real: list<int>,
  *     lines: list<array{int, int}>,
  *     center: Point2D,
@@ -48,6 +50,7 @@ final readonly class TutteWeightsRelaxation implements RelaxationInterface
     public function __construct(
         private GeometryService $geometry,
         private MotionService $motion,
+        private TutteBaseService $base,
         private ?RelaxationInterface $polish = null,
         private int $iterations = 300,
         private float $power = 8.0,
@@ -108,8 +111,7 @@ final readonly class TutteWeightsRelaxation implements RelaxationInterface
         }
 
         $parameters = array_merge(array_fill(0, count($model['links']), .0), $this->getShares($model, $coordinates));
-        [$x, $y] = $this->getStart($model, $coordinates);
-        $state = $this->evaluate($model, $parameters, $x, $y);
+        $state = $this->evaluate($model, $parameters);
         $frames = [$coordinates];
         $last = $this->toCoordinates($model, $state, $coordinates);
 
@@ -157,7 +159,7 @@ final readonly class TutteWeightsRelaxation implements RelaxationInterface
             $wires,
         ))));
         $parameters = array_merge(array_fill(0, count($model['links']), .0), $this->getShares($model, $coordinates));
-        $state = $this->evaluate($model, $parameters, ...$this->getStart($model, $coordinates));
+        $state = $this->evaluate($model, $parameters);
 
         foreach ($this->descend($model, $parameters, $state) as [, $next]) {
             $state = $next;
@@ -307,47 +309,44 @@ final readonly class TutteWeightsRelaxation implements RelaxationInterface
         }
 
         $real = array_values(array_filter($real, static fn (int $vertex): bool => isset($linked[$vertex])));
-        $star = -1;
-
-        foreach ($faces as $face) {
-            foreach (array_unique($face->vertexes) as $vertex) {
-                $pairs[$star.':'.$vertex] = [$star, $vertex];
-            }
-
-            $free[] = $star;
-            $star--;
-        }
-
+        $base = $this->base->getWeights($outerEdge, $edges);
+        $free = array_keys($base);
         $index = array_flip($free);
         $outerIndex = array_flip($outer);
         $links = [];
         $around = array_fill(0, count($free), []);
 
-        foreach ($pairs as [$a, $b]) {
-            if (isset($isOuter[$a], $isOuter[$b])) {
-                continue;
-            }
+        foreach ($base as $a => $others) {
+            foreach ($others as $b => $weight) {
+                // Ребро между двумя свободными встретится дважды.
+                if (isset($index[$b]) && $index[$b] < $index[$a]) {
+                    continue;
+                }
 
-            // Конец ребра: номер среди свободных или минус (1 + номер на окружности).
-            $endA = isset($index[$a]) ? $index[$a] : -1 - $outerIndex[$a];
-            $endB = isset($index[$b]) ? $index[$b] : -1 - $outerIndex[$b];
-            $number = count($links);
-            $links[] = [$endA, $endB, $a, $b];
+                // Конец ребра: номер среди свободных или минус (1 + номер на окружности).
+                [$endA, $endB] = [$index[$a], $index[$b] ?? -1 - $outerIndex[$b]];
+                $back = $base[$b][$a] ?? 0.0;
+                $number = count($links);
+                $links[] = [$endA, $endB, $weight, $back];
+                $around[$endA][] = [$number, $endB, $weight];
 
-            if ($endA >= 0) {
-                $around[$endA][] = [$number, $endB];
-            }
-
-            if ($endB >= 0) {
-                $around[$endB][] = [$number, $endA];
+                if ($endB >= 0) {
+                    $around[$endB][] = [$number, $endA, $back];
+                }
             }
         }
+
+        $inner = array_map(static fn (array $others): array => array_values(array_filter(
+            array_column($others, 1),
+            static fn (int $other): bool => $other >= 0,
+        )), $around);
 
         return [
             'free' => $free,
             'outer' => $outer,
             'links' => $links,
             'around' => $around,
+            'system' => new TutteSystem($inner),
             'real' => $real,
             'lines' => $lines,
             'measured' => [],
@@ -457,52 +456,14 @@ final readonly class TutteWeightsRelaxation implements RelaxationInterface
     }
 
     /**
-     * Начальное приближение для решателя: свободные вершины там, где стоят,
-     * звёзды — в середине своих граней.
-     *
-     * @param Model $model
-     * @param array<int, Point2D> $coordinates
-     *
-     * @return array{array<int, float>, array<int, float>}
-     */
-    private function getStart(array $model, array $coordinates): array
-    {
-        $x = [];
-        $y = [];
-
-        foreach ($model['free'] as $position => $vertex) {
-            if ($vertex >= 0) {
-                $x[] = $coordinates[$vertex]->x;
-                $y[] = $coordinates[$vertex]->y;
-
-                continue;
-            }
-
-            [$sumX, $sumY, $count] = [.0, .0, 0];
-
-            foreach ($model['around'][$position] as [, $other]) {
-                $point = $other >= 0 ? $coordinates[$model['free'][$other]] : $coordinates[$model['outer'][-1 - $other]];
-                [$sumX, $sumY, $count] = [$sumX + $point->x, $sumY + $point->y, $count + 1];
-            }
-
-            $x[] = $sumX / max($count, 1);
-            $y[] = $sumY / max($count, 1);
-        }
-
-        return [$x, $y];
-    }
-
-    /**
      * Рисунок при этих параметрах, гладкий минимум просветов и его градиент.
      *
      * @param Model $model
      * @param array<int, float> $parameters
-     * @param array<int, float> $x начальное приближение
-     * @param array<int, float> $y
      *
      * @return State
      */
-    private function evaluate(array $model, array $parameters, array $x, array $y): array
+    private function evaluate(array $model, array $parameters): array
     {
         $linkCount = count($model['links']);
         $weights = [];
@@ -524,51 +485,45 @@ final readonly class TutteWeightsRelaxation implements RelaxationInterface
         $diagonal = array_fill(0, count($model['free']), .0);
         $rightX = $diagonal;
         $rightY = $diagonal;
+        $inner = [];
 
-        foreach ($model['links'] as $number => [$a, $b]) {
-            $weight = $weights[$number];
-
-            foreach ([[$a, $b], [$b, $a]] as [$here, $there]) {
-                if ($here < 0) {
-                    continue;
-                }
-
+        foreach ($model['around'] as $here => $others) {
+            foreach ($others as [$number, $there, $base]) {
+                $weight = $weights[$number] * $base;
                 $diagonal[$here] += $weight;
 
-                if ($there < 0) {
+                if ($there >= 0) {
+                    $inner[$here][$there] = $weight;
+                } else {
                     $rightX[$here] += $weight * $ox[-1 - $there];
                     $rightY[$here] += $weight * $oy[-1 - $there];
                 }
             }
         }
 
-        $x = $this->solve($model['around'], $weights, $diagonal, $rightX, $x);
-        $y = $this->solve($model['around'], $weights, $diagonal, $rightY, $y);
+        $system = $model['system'];
+        $system->factor($diagonal, $inner);
+        [$x, $y] = [$system->solve($rightX), $system->solve($rightY)];
         [$value, $gradientX, $gradientY, $outerX, $outerY] = $this->getObjective($model, $x, $y, $ox, $oy);
-        $adjointX = $this->solve($model['around'], $weights, $diagonal, $gradientX, array_fill(0, count($x), .0));
-        $adjointY = $this->solve($model['around'], $weights, $diagonal, $gradientY, array_fill(0, count($y), .0));
+        [$adjointX, $adjointY] = [$system->solveTransposed($gradientX), $system->solveTransposed($gradientY)];
         $gradient = [];
 
-        foreach ($model['links'] as $number => [$a, $b]) {
-            $ax = $a >= 0 ? $x[$a] : $ox[-1 - $a];
-            $ay = $a >= 0 ? $y[$a] : $oy[-1 - $a];
-            $bx = $b >= 0 ? $x[$b] : $ox[-1 - $b];
-            $by = $b >= 0 ? $y[$b] : $oy[-1 - $b];
-            $la = $a >= 0 ? [$adjointX[$a], $adjointY[$a]] : [.0, .0];
-            $lb = $b >= 0 ? [$adjointX[$b], $adjointY[$b]] : [.0, .0];
+        foreach ($model['links'] as $number => [$a, $b, $there, $back]) {
+            $dx = $x[$a] - ($b >= 0 ? $x[$b] : $ox[-1 - $b]);
+            $dy = $y[$a] - ($b >= 0 ? $y[$b] : $oy[-1 - $b]);
             $weight = $weights[$number];
-            $derivative = -$weight * (($la[0] - $lb[0]) * ($ax - $bx) + ($la[1] - $lb[1]) * ($ay - $by));
+            $derivative = -$weight * $there * ($adjointX[$a] * $dx + $adjointY[$a] * $dy);
+
+            if ($b >= 0) {
+                $derivative += $weight * $back * ($adjointX[$b] * $dx + $adjointY[$b] * $dy);
+            } else {
+                // Вершина окружности тянет соседа через правую часть системы.
+                $outerX[-1 - $b] += $weight * $there * $adjointX[$a];
+                $outerY[-1 - $b] += $weight * $there * $adjointY[$a];
+            }
+
             $tanh = tanh($parameters[$number]);
             $gradient[] = $derivative * self::LIMIT * (1 - $tanh * $tanh);
-
-            // Вершина окружности тянет соседа через правую часть системы.
-            if ($a < 0 && $b >= 0) {
-                $outerX[-1 - $a] += $weight * $adjointX[$b];
-                $outerY[-1 - $a] += $weight * $adjointY[$b];
-            } elseif ($b < 0 && $a >= 0) {
-                $outerX[-1 - $b] += $weight * $adjointX[$a];
-                $outerY[-1 - $b] += $weight * $adjointY[$a];
-            }
         }
 
         // Угол i-й вершины — начало плюс оборот на сумму долей до неё.
@@ -624,95 +579,6 @@ final readonly class TutteWeightsRelaxation implements RelaxationInterface
         }
 
         return [$angles, $fractions];
-    }
-
-    /**
-     * Сопряжённые градиенты для взвешенного лапласиана свободных вершин.
-     *
-     * @param list<list<array{int, int}>> $around
-     * @param array<int, float> $weights
-     * @param array<int, float> $diagonal
-     * @param array<int, float> $right
-     * @param array<int, float> $value начальное приближение
-     *
-     * @return array<int, float>
-     */
-    private function solve(array $around, array $weights, array $diagonal, array $right, array $value): array
-    {
-        $size = count($right);
-        $product = self::multiply($around, $weights, $diagonal, $value);
-        $residual = [];
-
-        for ($i = 0; $i < $size; $i++) {
-            $residual[] = $right[$i] - $product[$i];
-        }
-
-        // Якоби: делить на диагональ — веса бывают в сотни раз разные.
-        $preconditioned = [];
-
-        for ($i = 0; $i < $size; $i++) {
-            $preconditioned[] = $residual[$i] / $diagonal[$i];
-        }
-
-        $direction = $preconditioned;
-        $norm = self::dot($residual, $preconditioned);
-        $limit = 1e-26 * max(1.0, self::dot($right, $right));
-
-        for ($step = 0; $step < 4 * $size + 10 && self::dot($residual, $residual) > $limit; $step++) {
-            $applied = self::multiply($around, $weights, $diagonal, $direction);
-            $curvature = self::dot($direction, $applied);
-
-            if ($curvature <= 0.0) {
-                break;
-            }
-
-            $alpha = $norm / $curvature;
-
-            for ($i = 0; $i < $size; $i++) {
-                $value[$i] += $alpha * $direction[$i];
-                $residual[$i] -= $alpha * $applied[$i];
-                $preconditioned[$i] = $residual[$i] / $diagonal[$i];
-            }
-
-            $next = self::dot($residual, $preconditioned);
-            $beta = $next / $norm;
-            $norm = $next;
-
-            for ($i = 0; $i < $size; $i++) {
-                $direction[$i] = $preconditioned[$i] + $beta * $direction[$i];
-            }
-        }
-
-        return $value;
-    }
-
-    /**
-     * Взвешенный лапласиан свободных вершин на вектор.
-     *
-     * @param list<list<array{int, int}>> $around
-     * @param array<int, float> $weights
-     * @param array<int, float> $diagonal
-     * @param array<int, float> $vector
-     *
-     * @return array<int, float>
-     */
-    private static function multiply(array $around, array $weights, array $diagonal, array $vector): array
-    {
-        $result = [];
-
-        foreach ($diagonal as $i => $value) {
-            $sum = $value * $vector[$i];
-
-            foreach ($around[$i] as [$number, $other]) {
-                if ($other >= 0) {
-                    $sum -= $weights[$number] * $vector[$other];
-                }
-            }
-
-            $result[] = $sum;
-        }
-
-        return $result;
     }
 
     /**
@@ -948,7 +814,7 @@ final readonly class TutteWeightsRelaxation implements RelaxationInterface
                 $candidate[] = $value + $step * $direction[$i];
             }
 
-            $next = $this->evaluate($model, $candidate, $state['x'], $state['y']);
+            $next = $this->evaluate($model, $candidate);
 
             if ($next['value'] <= $state['value'] + 1e-4 * $step * $slope) {
                 return [$next, $candidate];
@@ -987,7 +853,7 @@ final readonly class TutteWeightsRelaxation implements RelaxationInterface
         }
 
         $middle = array_map(static fn (float $a, float $b): float => ($a + $b) / 2, $from, $to);
-        $half = $this->evaluate($model, $middle, $state['x'], $state['y']);
+        $half = $this->evaluate($model, $middle);
         $first = $this->getFrames($model, $from, $middle, $state, $half, $coordinates, $last, $depth + 1);
 
         return array_merge($first, $this->getFrames($model, $middle, $to, $half, $next, $coordinates, $first[count($first) - 1], $depth + 1));
