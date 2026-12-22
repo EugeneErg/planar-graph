@@ -6,6 +6,7 @@ namespace EugeneErg\Graphs\Services;
 
 use EugeneErg\Graphs\ValueObjects\Edge;
 use EugeneErg\Graphs\ValueObjects\Point2D;
+use Generator;
 
 /**
  * Расслабление подбором весов Татта (подробно — `relaxSteps`).
@@ -21,6 +22,8 @@ use EugeneErg\Graphs\ValueObjects\Point2D;
  *     radius: float,
  *     start: float,
  *     turn: float,
+ *     measured: list<int>,
+ *     wires: list<array{int, int, float}>,
  * }
  * @phpstan-type State array{value: float, gradient: array<int, float>, x: array<int, float>, y: array<int, float>, ox: array<int, float>, oy: array<int, float>}
  */
@@ -107,6 +110,65 @@ final readonly class TutteWeightsRelaxation implements RelaxationInterface
         }
 
         $frames[] = $last;
+
+        foreach ($this->descend($model, $parameters, $state) as [$nextParameters, $next]) {
+            $frames = array_merge($frames, $this->getFrames($model, $parameters, $nextParameters, $state, $next, $coordinates, $last));
+            $last = $frames[count($frames) - 1];
+            [$parameters, $state] = [$nextParameters, $next];
+        }
+
+        return ['frames' => $frames, 'polish' => $this->polish($outerEdge, $edges, $frames)];
+    }
+
+    /**
+     * То же, но для проводки: подбирается не самый широкий просвет, а самая
+     * короткая длина трасс, измеренная в просветах. Масштаб на такую цель
+     * не влияет, и настраивать в ней нечего. Просветы и длина считаются
+     * только по трассам: связки и рама невидимы, места им не нужно.
+     *
+     * Кадров тут нет: движение не показывают, а сам рисунок плоский
+     * по теореме Татта.
+     *
+     * @param Edge[] $edges внутренние грани
+     * @param array<int, Point2D> $coordinates
+     * @param non-empty-list<array{int, int, float}> $wires трассы: концы и вес длины
+     *
+     * @return array<int, Point2D>
+     */
+    public function relaxWires(Edge $outerEdge, array $edges, array $coordinates, array $wires): array
+    {
+        $model = $this->getModel($outerEdge, $edges, $coordinates);
+
+        if ($model === null) {
+            return $coordinates;
+        }
+
+        $model['wires'] = $wires;
+        $model['measured'] = array_values(array_unique(array_merge(...array_map(
+            static fn (array $wire): array => [$wire[0], $wire[1]],
+            $wires,
+        ))));
+        $parameters = array_merge(array_fill(0, count($model['links']), .0), $this->getShares($model, $coordinates));
+        $state = $this->evaluate($model, $parameters, ...$this->getStart($model, $coordinates));
+
+        foreach ($this->descend($model, $parameters, $state) as [, $next]) {
+            $state = $next;
+        }
+
+        return $this->toCoordinates($model, $state, $coordinates);
+    }
+
+    /**
+     * Спуск L-BFGS по весам: каждый шаг — новые параметры и рисунок по ним.
+     *
+     * @param Model $model
+     * @param array<int, float> $parameters
+     * @param State $state
+     *
+     * @return Generator<int, array{array<int, float>, State}>
+     */
+    private function descend(array $model, array $parameters, array $state): Generator
+    {
         $history = [];
 
         for ($iteration = 0; $iteration < $this->iterations; $iteration++) {
@@ -136,8 +198,8 @@ final readonly class TutteWeightsRelaxation implements RelaxationInterface
                 break;
             }
 
-            $frames = array_merge($frames, $this->getFrames($model, $parameters, $nextParameters, $state, $next, $coordinates, $last));
-            $last = $frames[count($frames) - 1];
+            yield [$nextParameters, $next];
+
             $change = array_map(static fn (float $a, float $b): float => $a - $b, $nextParameters, $parameters);
             $turn = array_map(static fn (float $a, float $b): float => $a - $b, $next['gradient'], $state['gradient']);
 
@@ -154,8 +216,6 @@ final readonly class TutteWeightsRelaxation implements RelaxationInterface
                 break;
             }
         }
-
-        return ['frames' => $frames, 'polish' => $this->polish($outerEdge, $edges, $frames)];
     }
 
     /**
@@ -279,6 +339,8 @@ final readonly class TutteWeightsRelaxation implements RelaxationInterface
             'around' => $around,
             'real' => $real,
             'lines' => $lines,
+            'measured' => [],
+            'wires' => [],
             ...$circle,
         ];
     }
@@ -643,8 +705,8 @@ final readonly class TutteWeightsRelaxation implements RelaxationInterface
     }
 
     /**
-     * Гладкий минимум просветов `(1/p) ln Σ d^-p` (меньше — лучше) и его
-     * градиент по свободным вершинам и по вершинам окружности.
+     * Гладкий минимум просветов `(1/p) ln Σ d^-p` (меньше — лучше), у проводки
+     * — вместе с логарифмом её длины (`relaxWires`), и его градиент по свободным вершинам и по вершинам окружности.
      *
      * @param Model $model
      * @param array<int, float> $x
@@ -669,7 +731,7 @@ final readonly class TutteWeightsRelaxation implements RelaxationInterface
             $points[$vertex] = [$ox[$position], $oy[$position], false, $position];
         }
 
-        $vertexes = array_keys($points);
+        $vertexes = $model['wires'] === [] ? array_keys($points) : $model['measured'];
         $count = count($vertexes);
         // Расстояния и их производные: d, [вершина, dx, dy]...
         $terms = [];
@@ -688,7 +750,7 @@ final readonly class TutteWeightsRelaxation implements RelaxationInterface
             }
         }
 
-        foreach ($model['lines'] as [$u, $v]) {
+        foreach ($model['wires'] === [] ? $model['lines'] : $model['wires'] as [$u, $v]) {
             [$ux, $uy] = $points[$u];
             [$vx, $vy] = $points[$v];
             $ex = $vx - $ux;
@@ -726,19 +788,47 @@ final readonly class TutteWeightsRelaxation implements RelaxationInterface
         $outerX = array_fill(0, count($ox), .0);
         $outerY = $outerX;
 
+        // Тяга вершин: [вершина, dx, dy].
+        $pulls = [];
+
         foreach ($terms as [$distance, $parts, $share]) {
             $coefficient = -$share / $sum / $distance;
 
             foreach ($parts as [$vertex, $gx, $gy]) {
-                [, , $isFree, $position] = $points[$vertex];
+                $pulls[] = [$vertex, $coefficient * $gx, $coefficient * $gy];
+            }
+        }
 
-                if ($isFree) {
-                    $gradientX[$position] += $coefficient * $gx;
-                    $gradientY[$position] += $coefficient * $gy;
-                } else {
-                    $outerX[$position] += $coefficient * $gx;
-                    $outerY[$position] += $coefficient * $gy;
-                }
+        // Длина проводки, измеренная в просветах: логарифмы складываются.
+        if ($model['wires'] !== []) {
+            $total = .0;
+            $parts = [];
+
+            foreach ($model['wires'] as [$u, $v, $weight]) {
+                $dx = $points[$u][0] - $points[$v][0];
+                $dy = $points[$u][1] - $points[$v][1];
+                $length = max(sqrt($dx * $dx + $dy * $dy), 1e-12);
+                $total += $weight * $length;
+                $parts[] = [$u, $weight * $dx / $length, $weight * $dy / $length];
+                $parts[] = [$v, -$weight * $dx / $length, -$weight * $dy / $length];
+            }
+
+            $value += log($total);
+
+            foreach ($parts as [$vertex, $gx, $gy]) {
+                $pulls[] = [$vertex, $gx / $total, $gy / $total];
+            }
+        }
+
+        foreach ($pulls as [$vertex, $gx, $gy]) {
+            [, , $isFree, $position] = $points[$vertex];
+
+            if ($isFree) {
+                $gradientX[$position] += $gx;
+                $gradientY[$position] += $gy;
+            } else {
+                $outerX[$position] += $gx;
+                $outerY[$position] += $gy;
             }
         }
 

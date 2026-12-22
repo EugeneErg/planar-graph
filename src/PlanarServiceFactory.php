@@ -16,20 +16,20 @@ use EugeneErg\Graphs\Services\CanvasService;
 use EugeneErg\Graphs\Services\ClearanceService;
 use EugeneErg\Graphs\Services\CoordinateService;
 use EugeneErg\Graphs\Services\EdgeService;
+use EugeneErg\Graphs\Services\EmbeddingService;
 use EugeneErg\Graphs\Services\EvenRelaxation;
-use EugeneErg\Graphs\Services\TutteWeightsRelaxation;
 use EugeneErg\Graphs\Services\EyeFigureService;
+use EugeneErg\Graphs\Services\FrameService;
 use EugeneErg\Graphs\Services\GeometryService;
+use EugeneErg\Graphs\Services\GraphService;
+use EugeneErg\Graphs\Services\HarnessGeometryService;
+use EugeneErg\Graphs\Services\HarnessLayoutService;
+use EugeneErg\Graphs\Services\HarnessSvgService;
+use EugeneErg\Graphs\Services\HarnessTopologyService;
+use EugeneErg\Graphs\Services\IntersectionService;
 use EugeneErg\Graphs\Services\LayeredLayoutService;
 use EugeneErg\Graphs\Services\LayeredSvgService;
 use EugeneErg\Graphs\Services\LayerService;
-use EugeneErg\Graphs\Services\ShortestRoutingService;
-use EugeneErg\Graphs\Services\TopologicalRoutingService;
-use EugeneErg\Graphs\Services\SketchGeometryService;
-use EugeneErg\Graphs\Services\TraceStraighteningService;
-use EugeneErg\Graphs\Services\EmbeddingService;
-use EugeneErg\Graphs\Services\GraphService;
-use EugeneErg\Graphs\Services\IntersectionService;
 use EugeneErg\Graphs\Services\MinCostFlowService;
 use EugeneErg\Graphs\Services\MinimizerService;
 use EugeneErg\Graphs\Services\MotionService;
@@ -42,9 +42,14 @@ use EugeneErg\Graphs\Services\PlanarAnimationService;
 use EugeneErg\Graphs\Services\PlanarService;
 use EugeneErg\Graphs\Services\RelaxationInterface;
 use EugeneErg\Graphs\Services\ScriptService;
+use EugeneErg\Graphs\Services\ShortestRoutingService;
+use EugeneErg\Graphs\Services\SketchGeometryService;
 use EugeneErg\Graphs\Services\StoryService;
 use EugeneErg\Graphs\Services\SvgService;
+use EugeneErg\Graphs\Services\TopologicalRoutingService;
+use EugeneErg\Graphs\Services\TraceStraighteningService;
 use EugeneErg\Graphs\Services\TreeService;
+use EugeneErg\Graphs\Services\TutteWeightsRelaxation;
 use EugeneErg\Graphs\Services\VertexService;
 
 /**
@@ -156,6 +161,23 @@ final class PlanarServiceFactory
             new SketchGeometryService(new OrthogonalCompactionService()),
             new TraceStraighteningService(),
             new LayeredSvgService(),
+        );
+    }
+
+    /**
+     * Рисунок жгутом: рёбра — провода в общих трассах.
+     */
+    public function harness(): HarnessLayoutService
+    {
+        return new HarnessLayoutService(
+            $this->create(),
+            new HarnessTopologyService(),
+            new FrameService(),
+            new EmbeddingService(),
+            $this->coordinate(),
+            new TutteWeightsRelaxation($this->geometry(), $this->motion()),
+            new HarnessGeometryService($this->geometry()),
+            new HarnessSvgService(),
         );
     }
 
