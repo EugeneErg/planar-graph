@@ -38,6 +38,25 @@ final class LooseEmbedding
     }
 
     /**
+     * Из одной ли ветви два ребра: положение у них общее.
+     *
+     * @param array{int, int} $first
+     * @param array{int, int} $second
+     */
+    public function isSameBranch(array $first, array $second): bool
+    {
+        return $this->branches[$first[0]][$first[1]] === $this->branches[$second[0]][$second[1]];
+    }
+
+    /**
+     * Решено ли уже зеркало ветви этого ребра.
+     */
+    public function isSettled(int $a, int $b): bool
+    {
+        return isset($this->mirrored[$this->branches[$a][$b]]);
+    }
+
+    /**
      * Какие положения ветви стоит пробовать для этого ребра. Пока у обоих
      * концов нарисовано не больше одного ребра ветви, зеркало ничего не
      * меняет, и решать рано: null.
