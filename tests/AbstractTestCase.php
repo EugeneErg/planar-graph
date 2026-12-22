@@ -10,7 +10,6 @@ use EugeneErg\Graphs\Exceptions\InvalidConnectionException;
 use EugeneErg\Graphs\Exceptions\InvalidVertexValueException;
 use EugeneErg\Graphs\PlanarServiceFactory;
 use EugeneErg\Graphs\Aggregates\Trace;
-use EugeneErg\Graphs\Services\ArcService;
 use EugeneErg\Graphs\Services\CanvasService;
 use EugeneErg\Graphs\Services\CoordinateService;
 use EugeneErg\Graphs\Services\EdgeService;
@@ -105,11 +104,6 @@ abstract class AbstractTestCase extends TestCase
         $edgeService ??= $this->getEdgeService($canvasService, $intersectionService, $graphService);
 
         return new VertexService($graphService, $edgeService);
-    }
-
-    protected function getArcService(): ArcService
-    {
-        return new ArcService();
     }
 
     protected function getGeometryService(): GeometryService

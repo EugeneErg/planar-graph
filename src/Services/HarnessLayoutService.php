@@ -15,7 +15,6 @@ use EugeneErg\Graphs\ValueObjects\Harness\Harness;
 use EugeneErg\Graphs\ValueObjects\Harness\HarnessDrawing;
 use EugeneErg\Graphs\ValueObjects\Harness\WirePiece;
 use EugeneErg\Graphs\ValueObjects\Point2D;
-use EugeneErg\Graphs\ValueObjects\Topology;
 use Exception;
 use InvalidArgumentException;
 
@@ -114,7 +113,7 @@ final readonly class HarnessLayoutService
     private function getPlaces(Harness $harness, float $force): array
     {
         [$outer, $faces] = $this->frame->wrap($this->embedding->fromRotation($harness->rotation, ...$harness->outer));
-        $circle = $this->coordinate->getCoordinates(new Topology($outer, []), 100.0);
+        $circle = $this->coordinate->getOuterCoordinates($outer, 100.0);
         $start = $circle + array_map(static fn (): Point2D => new Point2D(), $harness->rotation);
         $wires = [];
 

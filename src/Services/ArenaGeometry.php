@@ -7,8 +7,6 @@ namespace EugeneErg\Graphs\Services;
 use EugeneErg\Graphs\ValueObjects\Instruction\ActionInterface;
 use EugeneErg\Graphs\ValueObjects\Instruction\Contour;
 use EugeneErg\Graphs\ValueObjects\Instruction\Straighten;
-use EugeneErg\Graphs\ValueObjects\Instruction\Postpone;
-use EugeneErg\Graphs\ValueObjects\Instruction\Cover;
 use EugeneErg\Graphs\ValueObjects\Instruction\Cut;
 use EugeneErg\Graphs\ValueObjects\Instruction\Lock;
 use EugeneErg\Graphs\ValueObjects\Instruction\Build;
@@ -340,10 +338,6 @@ final class ArenaGeometry
             $action instanceof Build => $this->getBuildPlaces($action, $arena),
             $action instanceof Relax => $this->getFramePlaces($arena, $this->relaxed),
             $action instanceof Straighten => $this->getFramePlaces($arena, $this->straight),
-            $action instanceof Cover => $this->getCoverPlaces($action, $arena),
-            // Отложенное поле никуда не едет: оно просто выделяется там, где
-            // лежит, — в буфере.
-            $action instanceof Postpone => [],
             default => null,
         };
 
@@ -377,8 +371,7 @@ final class ArenaGeometry
             $frame = match (true) {
                 $action instanceof Build => (string) $name === $action->arena ? $arena : $arena.self::ASIDE,
                 $action instanceof Relax,
-                $action instanceof Straighten,
-                $action instanceof Cover => $arena,
+                $action instanceof Straighten => $arena,
                 $action instanceof Glue => $action->arena,
                 $action instanceof Open => $action->arena,
                 default => (string) $name,
@@ -1203,23 +1196,6 @@ final class ArenaGeometry
     }
 
     /**
-     * Несколько полей ложатся вместе — каждое туда, где его вершины
-     * поставил алгоритм.
-     *
-     * @return array<string, array<int, Point2D>>
-     */
-    private function getCoverPlaces(Cover $cover, string $part): array
-    {
-        $result = [];
-
-        foreach (array_keys($cover->fields) as $arena) {
-            $result[(string) $arena] = $this->getDrawn((string) $arena, $part, $this->drawing);
-        }
-
-        return $result;
-    }
-
-    /**
      * Перенос укладки алгоритма на стол куска: середина внешней грани — на
      * середину арены, а размер — такой, чтобы укладка поместилась в то место,
      * которое кусок занимал до сборки. Иначе середину куска с самого начала
@@ -1300,10 +1276,8 @@ final class ArenaGeometry
             foreach ($lane->steps as $child) {
                 $action = $child->action;
 
-                if ($action instanceof Build || $action instanceof Postpone) {
+                if ($action instanceof Build) {
                     $this->fields[$lane->arena][] = $action->arena;
-                } elseif ($action instanceof Cover) {
-                    array_push($this->fields[$lane->arena], ...array_map(strval(...), array_keys($action->fields)));
                 }
             }
 
@@ -1325,8 +1299,6 @@ final class ArenaGeometry
             foreach ($lane->steps as $child) {
                 if ($child->action instanceof Build) {
                     array_push($vertexes, ...$child->action->walk);
-                } elseif ($child->action instanceof Cover) {
-                    array_push($vertexes, ...array_merge(...array_values($child->action->fields)));
                 }
             }
 

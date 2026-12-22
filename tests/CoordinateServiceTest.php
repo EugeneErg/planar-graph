@@ -8,7 +8,6 @@ use EugeneErg\Graphs\ValueObjects\Arc;
 use EugeneErg\Graphs\ValueObjects\Edge;
 use EugeneErg\Graphs\ValueObjects\GravityVertexes;
 use EugeneErg\Graphs\ValueObjects\Point2D;
-use EugeneErg\Graphs\ValueObjects\Topology;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 
@@ -220,11 +219,10 @@ final class CoordinateServiceTest extends AbstractTestCase
         $connections = self::loadGraph($name);
         [$outerEdge, $faces] = $this->getFaces($connections);
         $service = $this->getCoordinateService();
-        $arcs = $this->getArcService()->createArcs($faces, $outerEdge);
         $coordinates = $service->getBarycentricCoordinates(
             $outerEdge,
             $faces,
-            $service->getCoordinates(new Topology($outerEdge, $arcs), 100.0),
+            $service->getOuterCoordinates($outerEdge, 100.0),
         );
 
         return [$outerEdge, $faces, self::factory()->relaxation()->relaxSteps($outerEdge, $faces, $coordinates)];
