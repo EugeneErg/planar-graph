@@ -6,7 +6,6 @@ namespace Tests;
 
 use DOMDocument;
 use EugeneErg\Graphs\Aggregates\SliceAggregate;
-use EugeneErg\Graphs\Services\EmbeddingService;
 use EugeneErg\Graphs\Services\MinCostFlowService;
 use EugeneErg\Graphs\ValueObjects\Constraint\OuterFace;
 use EugeneErg\Graphs\ValueObjects\Orthogonal\OrthogonalDrawing;
@@ -157,7 +156,7 @@ final class OrthogonalTest extends AbstractTestCase
     {
         $connections = self::getBig1();
         $layout = $this->getPlanarService()->connectionsToCoordinates($connections, new SliceAggregate(new ZeroSlice()));
-        $embedding = (new EmbeddingService($this->getGeometryService()))->fromLayout($layout, $connections);
+        [$embedding] = $this->getPlanarService()->connectionsToEmbeddings($connections, new SliceAggregate(new ZeroSlice()));
         $edges = array_sum(array_map(count(...), $connections)) / 2;
         $seen = [];
 

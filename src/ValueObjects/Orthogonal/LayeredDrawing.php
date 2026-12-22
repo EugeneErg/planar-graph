@@ -26,6 +26,22 @@ final readonly class LayeredDrawing
     ) {
     }
 
+    /** Общая длина дорожек всех слоёв. */
+    public function length(): float
+    {
+        $result = 0.0;
+
+        foreach ($this->layers as $layer) {
+            foreach ($layer as $polyline) {
+                for ($i = 1; $i < count($polyline); $i++) {
+                    $result += abs($polyline[$i]->x - $polyline[$i - 1]->x) + abs($polyline[$i]->y - $polyline[$i - 1]->y);
+                }
+            }
+        }
+
+        return $result;
+    }
+
     /**
      * @return array{Point2D, Point2D} нижний левый и верхний правый углы всего рисунка
      */
