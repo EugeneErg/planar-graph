@@ -10,7 +10,7 @@ use EugeneErg\Graphs\ValueObjects\Point2D;
 
 /**
  * Рисует жгут: провода цветные, как жилы кабеля, поперёк трасс стяжки,
- * вершины поверх всего.
+ * вершины поверх всего. Где провод лежит поверх чужого, у нижнего разрыв.
  */
 final readonly class HarnessSvgService
 {
@@ -33,6 +33,13 @@ final readonly class HarnessSvgService
         $body = '<g class="wires">';
 
         foreach ($drawing->wires as $edge => $pieces) {
+            if (isset($drawing->bridges[$edge])) {
+                $body .= sprintf('<path class="gap" d="%s"/>', implode('', array_map(
+                    static fn (array $bridge): string => 'M'.self::point($bridge[0]).'L'.self::point($bridge[1]),
+                    $drawing->bridges[$edge],
+                )));
+            }
+
             $body .= sprintf(
                 '<path class="wire w%d" d="M%s%s"/>',
                 $colors[$edge],
@@ -70,7 +77,7 @@ final readonly class HarnessSvgService
             .':root{color-scheme:light dark}'
             .'svg{--paper:#fdfdfc;--node:#2f3640;--label:#fdfdfc;--tie:#2b2b2b;--w0:#e5484d;--w1:#3e8ef7;--w2:#eab308;'
             .'--w3:#30a46c;--w4:#a35bd6;--w5:#f07c1f;--w6:#12a5b8;--w7:#d6409f;--w8:#8d6e4f;--w9:#7a8794;background:var(--paper)}'
-            .'.wire{fill:none;stroke-width:%s;stroke-linejoin:round}%s'
+            .'.wire{fill:none;stroke-width:%s;stroke-linejoin:round}%s%s'
             .'.ties path{stroke:var(--tie);stroke-width:3.2;stroke-linecap:round}'
             .'.vertex circle{fill:var(--node)}'
             .'.vertex text{fill:var(--label);font:600 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace}'
@@ -84,6 +91,8 @@ final readonly class HarnessSvgService
             $height,
             self::number($this->wireWidth),
             implode('', array_map(static fn (int $color): string => sprintf('.w%1$d{stroke:var(--w%1$d)}', $color), range(0, self::COLORS - 1))),
+            // Соседнего провода в трассе разрыв не касается.
+            $drawing->bridges === [] ? '' : sprintf('.gap{fill:none;stroke:var(--paper);stroke-width:%s}', self::number($this->wireWidth * 2.1)),
             $body,
         );
     }

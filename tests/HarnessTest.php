@@ -11,6 +11,7 @@ use EugeneErg\Graphs\Services\EmbeddingService;
 use EugeneErg\Graphs\Services\FrameService;
 use EugeneErg\Graphs\Services\HarnessTopologyService;
 use EugeneErg\Graphs\ValueObjects\Constraint\OuterFace;
+use EugeneErg\Graphs\ValueObjects\Harness\Crossed;
 use EugeneErg\Graphs\ValueObjects\Harness\Harness;
 use EugeneErg\Graphs\ValueObjects\Harness\HarnessDrawing;
 use EugeneErg\Graphs\ValueObjects\Harness\WirePiece;
@@ -176,30 +177,119 @@ final class HarnessTest extends AbstractTestCase
 
     public function testNonPlanarGraphIsRejected(): void
     {
-        $graph = [];
+        $this->expectException(NotPlanarGraphException::class);
+        self::factory()->harness()->connectionsToDrawing(self::getComplete(5), new SliceAggregate(new ZeroSlice()));
+    }
 
-        foreach (range(0, 4) as $a) {
-            foreach (range(0, 4) as $b) {
-                if ($a !== $b) {
-                    $graph[$a][$b] = true;
-                }
-            }
+    /**
+     * В изоляции рисуется и непланарный граф: все провода на месте, через
+     * чужие вершины не идёт ни один, провода с общим концом не пересекаются,
+     * остальные — не больше раза, и на каждом пересечении верхний один.
+     *
+     * @param array<int, array<int, true>> $connections
+     */
+    #[DataProvider('getInsulated')]
+    public function testInsulatedWiresCrossOnce(array $connections, float $force): void
+    {
+        $drawing = self::factory()->harness()->connectionsToDrawing(
+            $connections,
+            new SliceAggregate(new ZeroSlice()),
+            $force,
+            insulated: true,
+        );
+        $count = 0;
+
+        self::assertCount(intdiv(array_sum(array_map(count(...), $connections)), 2), $drawing->wires);
+        self::assertEqualsCanonicalizing(array_keys($connections), array_keys($drawing->vertexes));
+
+        foreach (self::getCrossings($drawing) as $pair => $crossings) {
+            $ends = array_merge(...array_map(static fn (string $edge): array => explode('-', $edge), explode(' ', $pair)));
+
+            self::assertSame(1, $crossings, sprintf('Провода %s пересекаются %d раза.', $pair, $crossings));
+            self::assertCount(4, array_unique($ends), sprintf('Провода %s с общим концом пересекаются.', $pair));
+            $count++;
         }
 
-        $this->expectException(NotPlanarGraphException::class);
-        self::factory()->harness()->connectionsToDrawing($graph, new SliceAggregate(new ZeroSlice()));
+        self::assertGreaterThan(0, $count);
+        self::assertSame($count, array_sum(array_map(count(...), $drawing->bridges)));
+    }
+
+    /**
+     * @return iterable<string, array{array<int, array<int, true>>, float}>
+     */
+    public static function getInsulated(): iterable
+    {
+        foreach ([0.0, 0.6, 1.0] as $force) {
+            foreach ([5, 6, 7, 8] as $size) {
+                yield sprintf('K%d, сила %s', $size, $force) => [self::getComplete($size), $force];
+            }
+
+            for ($seed = 1; $seed <= 15; $seed++) {
+                yield sprintf('seed %d, сила %s', $seed, $force) => [(new RandomGraphs($seed))->nonPlanar()[1], $force];
+            }
+        }
+    }
+
+    /**
+     * Плоскому графу изоляция ничего не меняет.
+     */
+    public function testInsulationDoesNotChangeAPlanarGraph(): void
+    {
+        $svg = array_map(static fn (bool $insulated): string => self::factory()->harness()->connectionsToSvg(
+            self::getBig1(),
+            new SliceAggregate(new ZeroSlice()),
+            1.0,
+            insulated: $insulated,
+        ), [false, true]);
+
+        self::assertSame($svg[0], $svg[1]);
+        self::assertStringNotContainsString('class="gap"', $svg[0]);
+    }
+
+    public function testLowerWireHasAGap(): void
+    {
+        $svg = self::factory()->harness()->connectionsToSvg(self::getComplete(5), new SliceAggregate(new ZeroSlice()), 0.0, insulated: true);
+
+        self::assertSame(1, substr_count($svg, '<path class="gap"'));
     }
 
     private static function getHarness(float $force): Harness
     {
         [$embedding] = self::factory()->create()->connectionsToEmbeddings(self::getBig1(), new SliceAggregate(new ZeroSlice()));
 
-        return (new HarnessTopologyService())->create($embedding, $force);
+        return (new HarnessTopologyService())->create(Crossed::planar($embedding), $force);
+    }
+
+    /**
+     * @return array<int, array<int, true>>
+     */
+    private static function getComplete(int $size): array
+    {
+        $result = [];
+
+        for ($vertex = 0; $vertex < $size; $vertex++) {
+            $result[$vertex] = array_diff_key(array_fill(0, $size, true), [$vertex => true]);
+        }
+
+        return $result;
     }
 
     private static function assertClean(HarnessDrawing $drawing): void
     {
+        self::assertSame([], self::getCrossings($drawing));
+        self::assertSame([], $drawing->bridges);
+    }
+
+    /**
+     * Сколько раз пересекается каждая пара проводов. Заодно проверяет, что
+     * провода доходят до своих вершин и не идут через чужие.
+     *
+     * @return array<string, int>
+     */
+    private static function getCrossings(HarnessDrawing $drawing): array
+    {
         $lines = [];
+        $result = [];
 
         foreach ($drawing->wires as $edge => $pieces) {
             $ends = array_map(intval(...), explode('-', $edge));
@@ -224,16 +314,17 @@ final class HarnessTest extends AbstractTestCase
             foreach ($lines as $other => $line) {
                 for ($i = 1; $i < count($points); $i++) {
                     for ($j = 1; $j < count($line); $j++) {
-                        self::assertFalse(
-                            self::cross($points[$i - 1], $points[$i], $line[$j - 1], $line[$j]),
-                            sprintf('Провода %s и %s пересекаются.', $edge, $other),
-                        );
+                        if (self::cross($points[$i - 1], $points[$i], $line[$j - 1], $line[$j])) {
+                            $result[$other.' '.$edge] = ($result[$other.' '.$edge] ?? 0) + 1;
+                        }
                     }
                 }
             }
 
             $lines[$edge] = $points;
         }
+
+        return $result;
     }
 
     /**

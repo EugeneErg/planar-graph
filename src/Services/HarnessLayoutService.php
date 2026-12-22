@@ -10,7 +10,7 @@ use EugeneErg\Graphs\Exceptions\InvalidConnectionException;
 use EugeneErg\Graphs\Exceptions\InvalidVertexValueException;
 use EugeneErg\Graphs\Exceptions\NotPlanarGraphException;
 use EugeneErg\Graphs\ValueObjects\Constraint\OuterFace;
-use EugeneErg\Graphs\ValueObjects\Embedding;
+use EugeneErg\Graphs\ValueObjects\Harness\Crossed;
 use EugeneErg\Graphs\ValueObjects\Harness\Harness;
 use EugeneErg\Graphs\ValueObjects\Harness\HarnessDrawing;
 use EugeneErg\Graphs\ValueObjects\Harness\WirePiece;
@@ -35,6 +35,7 @@ final readonly class HarnessLayoutService
 
     public function __construct(
         private PlanarService $planar,
+        private CrossingService $crossing,
         private HarnessTopologyService $topology,
         private FrameService $frame,
         private EmbeddingService $embedding,
@@ -50,6 +51,9 @@ final readonly class HarnessLayoutService
      * @param float $force сила стягивания от 0 (прямые рёбра) до 1 (один
      *     ствол со всем, что можно в него собрать). Чем она больше, тем
      *     короче трассы и длиннее сами провода
+     * @param bool $insulated провода в изоляции: им можно пересекаться,
+     *     и граф может быть непланарным. Плоский граф от этого не меняется.
+     *     С заданным внешним полем граф всё равно должен быть плоским
      *
      * @throws IncompatibleConstraintException
      * @throws NotPlanarGraphException
@@ -62,6 +66,7 @@ final readonly class HarnessLayoutService
         SliceAggregate $slice,
         float $force = 0.8,
         ?OuterFace $outerFace = null,
+        bool $insulated = false,
     ): HarnessDrawing {
         if (! ($force >= 0 && $force <= 1)) {
             throw new InvalidArgumentException(sprintf('Сила стягивания — от 0 до 1, а не %s.', $force));
@@ -70,9 +75,14 @@ final readonly class HarnessLayoutService
         $drawings = [];
         $single = $connections;
 
-        foreach ($this->planar->connectionsToEmbeddings($connections, $slice, $outerFace) as $embedding) {
-            $drawings[] = $this->drawComponent($embedding, $force);
-            $single = array_diff_key($single, $embedding->rotation);
+        // С внешним полем граф обязан быть плоским: у непланарного полей нет.
+        $parts = $insulated && $outerFace === null
+            ? $this->crossing->cross($connections, $slice)
+            : array_map(Crossed::planar(...), $this->planar->connectionsToEmbeddings($connections, $slice, $outerFace));
+
+        foreach ($parts as $part) {
+            $drawings[] = $this->drawComponent($part, $force);
+            $single = array_diff_key($single, $part->vertexes());
         }
 
         foreach (array_keys($single) as $vertex) {
@@ -96,13 +106,14 @@ final readonly class HarnessLayoutService
         SliceAggregate $slice,
         float $force = 0.8,
         ?OuterFace $outerFace = null,
+        bool $insulated = false,
     ): string {
-        return $this->svg->render($this->connectionsToDrawing($connections, $slice, $force, $outerFace));
+        return $this->svg->render($this->connectionsToDrawing($connections, $slice, $force, $outerFace, $insulated));
     }
 
-    private function drawComponent(Embedding $embedding, float $force): HarnessDrawing
+    private function drawComponent(Crossed $crossed, float $force): HarnessDrawing
     {
-        $harness = $this->topology->create($embedding, $force);
+        $harness = $this->topology->create($crossed, $force);
 
         return $this->geometry->draw($harness, $this->getPlaces($harness, $force));
     }
@@ -140,6 +151,7 @@ final readonly class HarnessLayoutService
         $wires = [];
         $ties = [];
         $bundles = [];
+        $bridges = [];
         $trench = 0.0;
         $wire = 0.0;
         $left = 0.0;
@@ -152,7 +164,8 @@ final readonly class HarnessLayoutService
                 static fn (WirePiece $piece): WirePiece => new WirePiece($shift($piece->to), $piece->radius, $piece->clockwise),
                 $pieces,
             ), $drawing->wires);
-            array_push($ties, ...array_map(static fn (array $tie): array => [$shift($tie[0]), $shift($tie[1])], $drawing->ties));
+            array_push($ties, ...self::shift($drawing->ties, $shift));
+            $bridges += array_map(static fn (array $lines): array => self::shift($lines, $shift), $drawing->bridges);
             array_push($bundles, ...$drawing->bundles);
             $trench += $drawing->trench;
             $wire += $drawing->wire;
@@ -162,6 +175,17 @@ final readonly class HarnessLayoutService
         ksort($vertexes);
         ksort($wires);
 
-        return new HarnessDrawing($vertexes, $wires, $ties, $bundles, $trench, $wire);
+        return new HarnessDrawing($vertexes, $wires, $ties, $bundles, $trench, $wire, $bridges);
+    }
+
+    /**
+     * @param list<array{Point2D, Point2D}> $lines
+     * @param callable(Point2D): Point2D $shift
+     *
+     * @return list<array{Point2D, Point2D}>
+     */
+    private static function shift(array $lines, callable $shift): array
+    {
+        return array_map(static fn (array $line): array => [$shift($line[0]), $shift($line[1])], $lines);
     }
 }
