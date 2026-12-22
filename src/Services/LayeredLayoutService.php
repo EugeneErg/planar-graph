@@ -13,6 +13,7 @@ use EugeneErg\Graphs\ValueObjects\Orthogonal\RoutingGrid;
 use EugeneErg\Graphs\ValueObjects\Point2D;
 use EugeneErg\Graphs\ValueObjects\ZeroSlice;
 use Exception;
+use InvalidArgumentException;
 
 /**
  * Рисунок графа по слоям, как плата: непланарный граф раскладывается по
@@ -20,6 +21,8 @@ use Exception;
  * (`OrthogonalLayoutService`), остальные прокладываются дорожками по той же
  * сетке между теми же площадками — способом, который выбрал пользователь
  * (`LayerRouting`).
+ *
+ * Места вершин можно задать самому, тогда дорожками прокладываются все слои.
  *
  * Плоский граф выходит одним слоем — тем же ортогональным рисунком, только
  * с площадками.
@@ -50,6 +53,10 @@ final readonly class LayeredLayoutService
      *     дорожки слоя (`TopologicalRoutingService::route`). Каждый проход
      *     примерно удваивает время, а на полных графах сокращает дорожки
      *     на несколько процентов; где-то разница может быть заметнее
+     * @param array<int, Point2D>|null $places места всех вершин, ось y вверх,
+     *     масштаб любой. Тогда площадки стоят в том же порядке по обеим
+     *     осям, а промежутки между ними раздвигаются, где дорожкам тесно.
+     *     null — места выбирает первый слой
      *
      * @throws Exception
      */
@@ -58,8 +65,14 @@ final readonly class LayeredLayoutService
         SliceAggregate $slice,
         LayerRouting $routing = LayerRouting::Exact,
         int $reroutePasses = 0,
+        ?array $places = null,
     ): LayeredDrawing {
         $layers = $this->layers->split($connections);
+
+        if ($places !== null) {
+            return $this->drawAt($this->toBase($connections, $places), $layers, $routing, $reroutePasses);
+        }
+
         $base = $this->orthogonal->connectionsToDrawing($layers[0], $slice);
         $upper = array_slice($layers, 1);
 
@@ -69,11 +82,12 @@ final readonly class LayeredLayoutService
             return $this->straightening->straighten($this->toDrawing($grid, $this->shortest->route($grid, $upper)));
         }
 
-        return $this->straightening->straighten($this->routeExact($base, $upper, $reroutePasses));
+        return $this->straightening->straighten($this->routeExact($base, self::SCALE, $upper, $reroutePasses));
     }
 
     /**
      * @param array<int, array<int, true>> $connections
+     * @param array<int, Point2D>|null $places
      *
      * @throws Exception
      */
@@ -82,8 +96,71 @@ final readonly class LayeredLayoutService
         SliceAggregate $slice,
         LayerRouting $routing = LayerRouting::Exact,
         int $reroutePasses = 0,
+        ?array $places = null,
     ): string {
-        return $this->svg->render($this->connectionsToDrawing($connections, $slice, $routing, $reroutePasses));
+        return $this->svg->render($this->connectionsToDrawing($connections, $slice, $routing, $reroutePasses, $places));
+    }
+
+    /**
+     * Площадки стоят на заданных местах, и первый слой ничем не лучше
+     * остальных: его дорожки ищутся так же, между теми же площадками.
+     *
+     * @param list<array<int, array<int, true>>> $layers
+     *
+     * @throws Exception
+     */
+    private function drawAt(OrthogonalDrawing $base, array $layers, LayerRouting $routing, int $reroutePasses): LayeredDrawing
+    {
+        if ($routing === LayerRouting::Short) {
+            $grid = new RoutingGrid($base, 1);
+            $drawing = $this->toDrawing($grid, $this->shortest->route($grid, $layers));
+        } else {
+            $drawing = $this->routeExact($base, 1, $layers, $reroutePasses);
+        }
+
+        // Своего ортогонального слоя здесь нет, и спереди он пуст.
+        $traced = count($drawing->layers) > 1 ? array_slice($drawing->layers, 1) : $drawing->layers;
+
+        return $this->straightening->straighten(new LayeredDrawing($drawing->vertexes, $drawing->pads, $traced), 0);
+    }
+
+    /**
+     * Заданные места — на целую сетку: ближайшие площадки расходятся
+     * настолько, чтобы не касаться, вершины с одной координатой остаются
+     * на одной линии.
+     *
+     * @param array<int, array<int, true>> $connections
+     * @param array<int, Point2D> $places
+     */
+    private function toBase(array $connections, array $places): OrthogonalDrawing
+    {
+        if (array_diff_key($connections, $places) !== [] || array_diff_key($places, $connections) !== []) {
+            throw new InvalidArgumentException('Места нужны всем вершинам графа и только им.');
+        }
+
+        $closest = INF;
+
+        foreach ($places as $a => $first) {
+            foreach ($places as $b => $second) {
+                if ($a < $b) {
+                    $closest = min($closest, max(abs($first->x - $second->x), abs($first->y - $second->y)));
+                }
+            }
+        }
+
+        if ($closest <= 0) {
+            throw new InvalidArgumentException('Две вершины стоят на одном месте.');
+        }
+
+        // Округление сдвигает каждую не больше чем на половину клетки.
+        $scale = is_infinite($closest) ? 1.0 : (self::SCALE + 1) / $closest;
+        $places = array_map(
+            static fn (Point2D $place): Point2D => new Point2D(round($place->x * $scale), round($place->y * $scale)),
+            $places,
+        );
+        ksort($places);
+
+        return new OrthogonalDrawing($places, [], 0);
     }
 
     /**
@@ -99,9 +176,9 @@ final readonly class LayeredLayoutService
      *
      * @throws Exception
      */
-    private function routeExact(OrthogonalDrawing $base, array $upper, int $reroutePasses): LayeredDrawing
+    private function routeExact(OrthogonalDrawing $base, int $scale, array $upper, int $reroutePasses): LayeredDrawing
     {
-        $grid = new RoutingGrid($base, self::SCALE);
+        $grid = new RoutingGrid($base, $scale);
         $frame = array_map(floatval(...), $grid->bounds());
         $layouts = [];
         $sketchXs = [];
