@@ -168,6 +168,51 @@ readonly class PlanarService
     }
 
     /**
+     * Связный граф без расслабления: склеенные грани, внешняя грань и
+     * начальный Татт — то, с чего расслабление начинает. Нужно выворачиванию:
+     * ему мало итоговых координат, ему нужны звёзды граней.
+     *
+     * @param array<int, array<int, true>> $connections
+     *
+     * @return array{outer: Edge, faces: array<array-key, Edge>, start: array<int, Point2D>}|null null, если граней нет
+     *
+     * @throws InvalidConnectionException
+     * @throws InvalidVertexValueException
+     * @throws NotPlanarGraphException
+     * @throws IncompatibleConstraintException
+     * @throws Exception
+     */
+    public function connectionsToModel(
+        array $connections,
+        SliceAggregate $sliceAggregate,
+        float $radius = 100.0,
+        ?OuterFace $outerFace = null,
+    ): ?array {
+        $graph = $this->graphService->createFromConnections($connections);
+        $subGraphs = $this->graphService->splitGraphOnDisconnected($graph);
+
+        if (count($subGraphs) !== 1) {
+            return null;
+        }
+
+        $part = $this->getComponentFaces($subGraphs[array_key_first($subGraphs)], $sliceAggregate, null, $outerFace);
+
+        if ($part === null) {
+            return null;
+        }
+
+        [$outerEdge, $faces] = $part;
+        $arcs = $this->arcService->createArcs($faces, $outerEdge);
+        $coordinates = $this->coordinateService->getCoordinates(new Topology($outerEdge, $arcs), $radius);
+
+        return [
+            'outer' => $outerEdge,
+            'faces' => $faces,
+            'start' => $this->coordinateService->getBarycentricCoordinates($outerEdge, $faces, $coordinates),
+        ];
+    }
+
+    /**
      * @param array<int, array<int, mixed>> $connections
      */
     private function countEdges(array $connections): int

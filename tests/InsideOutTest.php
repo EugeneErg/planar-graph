@@ -133,6 +133,163 @@ final class InsideOutTest extends AbstractTestCase
         }
     }
 
+    /**
+     * Пересечений нет ни в одном кадре, ни в переходах между ними — кроме
+     * бледного ребра, через которое проходит полюс. Раньше выпрямление
+     * смешивало повёрнутый рисунок с итоговым по точкам, и в этой смеси
+     * рёбра на Nested пересекались сотнями.
+     */
+    public function testFramesAndTransitionsStayPlanar(): void
+    {
+        $frames = $this->frames();
+
+        foreach ($frames as $index => $frame) {
+            [$points, $edges] = self::toGraph($frame, $frames[$index + 1] ?? $frame);
+            $next = isset($frames[$index + 1]) ? self::toGraph($frames[$index + 1], $frame)[0] : $points;
+
+            self::assertTrue(
+                self::factory()->motion()->isTransitionPlanar($points, $next, $edges),
+                sprintf('Переход из кадра %d (%.4f) не плоский.', $index, $frame->moment),
+            );
+        }
+    }
+
+    /**
+     * Выпрямление идёт на сфере, пока она доворачивается, а не отдельным
+     * шагом после: рисунок не замирает ни на конце поворота, ни между
+     * выпрямлением и доводкой. Раньше поворот тормозил до нуля, и потом
+     * с места трогались ещё два шага.
+     */
+    public function testStraighteningHappensWhileTurning(): void
+    {
+        $frames = $this->frames();
+        $speeds = [];
+
+        foreach ($frames as $index => $frame) {
+            $next = $frames[$index + 1] ?? null;
+
+            if ($next === null || $frame->moment < 0.1 || $next->moment > 0.98) {
+                continue;
+            }
+
+            $shift = 0.0;
+
+            foreach ($frame->vertexes as $vertex => $point) {
+                $shift = max($shift, hypot($next->vertexes[$vertex]->x - $point->x, $next->vertexes[$vertex]->y - $point->y));
+            }
+
+            $speeds[] = $shift / ($next->moment - $frame->moment);
+        }
+
+        if ($speeds === []) {
+            self::fail('Нет кадров посередине.');
+        }
+
+        $sorted = $speeds;
+        sort($sorted);
+        $median = $sorted[intdiv(count($sorted), 2)];
+
+        self::assertGreaterThan(0.1 * $median, min($speeds));
+    }
+
+    /**
+     * Первый кадр — исходный рисунок как есть: рёбра прямые. Ребро, которое
+     * проходит возле полюса, поворот растягивает на полкруга, и ломаная по
+     * равномерным долям рисовала его с петлями.
+     */
+    public function testFirstFrameHasStraightEdges(): void
+    {
+        foreach ([[3, 16, 15, 12]] as $face) {
+            $frames = self::factory()->insideOutFrames()->connectionsToFrames(
+                self::loadGraph('Nested'),
+                new ZeroSlice(),
+                new OuterFace($face),
+            );
+
+            foreach ($frames[0]->edges as $key => $parts) {
+                $points = array_merge(...$parts);
+                $from = $points[0];
+                $to = $points[count($points) - 1];
+                $length = hypot($to->x - $from->x, $to->y - $from->y);
+
+                foreach ($points as $point) {
+                    $off = abs(($to->x - $from->x) * ($point->y - $from->y) - ($to->y - $from->y) * ($point->x - $from->x)) / $length;
+                    self::assertLessThan(0.01 * $length + 0.05, $off, sprintf('Ребро %s в первом кадре не прямое.', $key));
+                }
+            }
+        }
+    }
+
+    /**
+     * На Nested поле 3-16-15-12 огибает висящее кольцо, и смесь давала
+     * больше двухсот пересечений. Теперь после поворота все кадры плоские.
+     */
+    public function testNestedTurnsWithoutCrossings(): void
+    {
+        $frames = self::factory()->insideOutFrames()->connectionsToFrames(
+            self::loadGraph('Nested'),
+            new ZeroSlice(),
+            new OuterFace([3, 16, 15, 12]),
+        );
+        $checked = 0;
+
+        foreach ($frames as $frame) {
+            if ($frame->faded !== [] || $frame->moment < 0.6) {
+                continue;
+            }
+
+            [$points, $edges] = self::toGraph($frame, $frame);
+            self::assertTrue(
+                self::factory()->motion()->isTransitionPlanar($points, $points, $edges),
+                sprintf('Кадр %.4f не плоский.', $frame->moment),
+            );
+            $checked++;
+        }
+
+        self::assertGreaterThan(10, $checked);
+    }
+
+    /**
+     * Кадр как граф: точки ломаных — вершины, куски — рёбра. Бледные рёбра
+     * (в этом кадре или в соседнем) не считаются.
+     *
+     * @return array{array<int, Point2D>, list<array{int, int}>}
+     */
+    private static function toGraph(InsideOutFrame $frame, InsideOutFrame $neighbour): array
+    {
+        $points = $frame->vertexes;
+        $edges = [];
+        $id = 1_000_000;
+
+        foreach ($frame->edges as $key => $parts) {
+            [$a, $b] = array_map(intval(...), explode('-', $key));
+
+            $lastPart = count($parts) - 1;
+
+            foreach ($parts as $number => $part) {
+                $previous = null;
+                $last = count($part) - 1;
+
+                foreach ($part as $k => $point) {
+                    $current = match (true) {
+                        $k === 0 && $number === 0 => $a,
+                        $k === $last && $number === $lastPart => $b,
+                        default => $id++,
+                    };
+                    $points[$current] = $point;
+
+                    if ($previous !== null && ! isset($frame->faded[$key]) && ! isset($neighbour->faded[$key])) {
+                        $edges[] = [$previous, $current];
+                    }
+
+                    $previous = $current;
+                }
+            }
+        }
+
+        return [$points, $edges];
+    }
+
     public function testDisconnectedGraphIsExplained(): void
     {
         $this->expectException(IncompatibleConstraintException::class);
@@ -186,7 +343,7 @@ final class InsideOutTest extends AbstractTestCase
 
     private function getInsideOutService(): InsideOutService
     {
-        return new InsideOutService(self::factory()->create(), $this->getGeometryService());
+        return self::factory()->insideOutFrames();
     }
 
     /**

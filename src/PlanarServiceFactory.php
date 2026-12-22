@@ -12,6 +12,7 @@ use EugeneErg\Graphs\Services\CoordinateService;
 use EugeneErg\Graphs\Services\EdgeService;
 use EugeneErg\Graphs\Services\EvenRelaxation;
 use EugeneErg\Graphs\Services\TutteWeightsRelaxation;
+use EugeneErg\Graphs\Services\PlanarMorphService;
 use EugeneErg\Graphs\Services\GeometryService;
 use EugeneErg\Graphs\Services\LayeredLayoutService;
 use EugeneErg\Graphs\Services\LayeredSvgService;
@@ -97,9 +98,24 @@ final class PlanarServiceFactory
      */
     public function insideOut(?RelaxationInterface $relaxation = null): InsideOutAnimationService
     {
-        return new InsideOutAnimationService(
-            new InsideOutService($this->create($relaxation), $this->geometry()),
-            new InsideOutSvgService($this->geometry()),
+        return new InsideOutAnimationService($this->insideOutFrames($relaxation), new InsideOutSvgService($this->geometry()));
+    }
+
+    /**
+     * Кадры выворачивания. Плоский переход по весам Татта работает, только
+     * если расслабление — подбор весов: ему нужны звёзды граней; с другим
+     * расслаблением выворачивание смешивает укладки по-старому.
+     */
+    public function insideOutFrames(?RelaxationInterface $relaxation = null): InsideOutService
+    {
+        $relaxation ??= $this->relaxation();
+
+        return new InsideOutService(
+            $this->create($relaxation),
+            $this->geometry(),
+            relaxation: $relaxation instanceof TutteWeightsRelaxation ? $relaxation : null,
+            morph: new PlanarMorphService(),
+            motion: $this->motion(),
         );
     }
 
