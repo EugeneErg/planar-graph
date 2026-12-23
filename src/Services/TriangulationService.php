@@ -15,6 +15,9 @@ use LogicException;
  * сторона двух треугольников переворачивается, пока описанный круг одного
  * задевает вершину другого (Лоусон). Любой промежуточный вид — уже
  * триангуляция, поэтому точки на одной прямой и на одном круге не мешают.
+ *
+ * Отрезки, которые обязаны стать сторонами, возвращаются тем же переворотом:
+ * всё, что их пересекает, переворачивается, пока отрезок не станет стороной.
  */
 final readonly class TriangulationService
 {
@@ -23,10 +26,11 @@ final readonly class TriangulationService
     /**
      * @param array<int, Point2D> $points
      * @param array{int, int, int, int} $corners четыре точки против часовой стрелки, внутри которых лежат все остальные
+     * @param list<array{int, int}> $segments обязательные стороны; друг друга и чужих точек не касаются
      *
      * @return list<array{int, int, int}> треугольники против часовой стрелки
      */
-    public function triangulate(array $points, array $corners): array
+    public function triangulate(array $points, array $corners, array $segments = []): array
     {
         [$a, $b, $c, $d] = $corners;
         /** @var array<int, array<int, int>> $third сторона => третья вершина треугольника слева от неё */
@@ -34,8 +38,14 @@ final readonly class TriangulationService
         $this->add($third, $a, $b, $c);
         $this->add($third, $a, $c, $d);
 
+        $near = [$a, $b];
+
         foreach (array_keys(array_diff_key($points, array_flip($corners))) as $point) {
-            $this->insert($third, $points, $point);
+            $near = $this->insert($third, $points, $point, $near);
+        }
+
+        foreach ($segments as [$from, $to]) {
+            $this->restore($third, $points, $from, $to);
         }
 
         $result = [];
@@ -54,34 +64,13 @@ final readonly class TriangulationService
     /**
      * @param array<int, array<int, int>> $third
      * @param array<int, Point2D> $points
+     * @param array{int, int} $near сторона какого-нибудь треугольника неподалёку
+     *
+     * @return array{int, int} сторона рядом с новой точкой
      */
-    private function insert(array &$third, array $points, int $point): void
+    private function insert(array &$third, array $points, int $point, array $near): array
     {
-        $best = null;
-        $depth = -INF;
-
-        // Треугольник, внутри которого точка лежит глубже всего: на общей
-        // стороне подойдёт любой из двух.
-        foreach ($third as $a => $others) {
-            foreach ($others as $b => $c) {
-                if ($a < $b && $a < $c) {
-                    $inside = min(
-                        $this->height($points[$a], $points[$b], $points[$point]),
-                        $this->height($points[$b], $points[$c], $points[$point]),
-                        $this->height($points[$c], $points[$a], $points[$point]),
-                    );
-
-                    if ($inside > $depth) {
-                        [$best, $depth] = [[$a, $b, $c], $inside];
-                    }
-                }
-            }
-        }
-
-        if ($best === null) {
-            throw new LogicException('Точка вне триангуляции.');
-        }
-
+        [$best, $depth] = $this->find($third, $points, $point, $near);
         $size = $this->distance($points[$best[0]], $points[$best[1]]);
         $walk = $best;
 
@@ -106,6 +95,116 @@ final readonly class TriangulationService
         foreach ($walk as $index => $a) {
             $this->flip($third, $points, $a, $walk[($index + 1) % $count], $point);
         }
+
+        return [$point, $walk[0]];
+    }
+
+    /**
+     * Треугольник, в котором лежит точка: от соседнего к соседнему через
+     * сторону, за которой она лежит дальше всего.
+     *
+     * @param array<int, array<int, int>> $third
+     * @param array<int, Point2D> $points
+     * @param array{int, int} $near
+     *
+     * @return array{array{int, int, int}, float} треугольник и глубина точки в нём
+     */
+    private function find(array $third, array $points, int $point, array $near): array
+    {
+        [$a, $b] = $near;
+
+        // У Делоне такая прогулка не ходит по кругу, счётчик — от ошибок
+        // округления: где бы она ни кончилась, точка у самой стороны.
+        for ($left = 3 * count($points) + 9; ; $left--) {
+            $c = $third[$a][$b];
+            $sides = [[$a, $b], [$b, $c], [$c, $a]];
+            $depth = INF;
+            $worst = $sides[0];
+
+            foreach ($sides as [$from, $to]) {
+                $height = $this->height($points[$from], $points[$to], $points[$point]);
+
+                if ($height < $depth) {
+                    [$depth, $worst] = [$height, [$from, $to]];
+                }
+            }
+
+            if ($depth >= 0 || $left <= 0 || ! isset($third[$worst[1]][$worst[0]])) {
+                return [[$a, $b, $c], $depth];
+            }
+
+            [$b, $a] = $worst;
+        }
+    }
+
+    /**
+     * Сделать отрезок стороной (Слоун).
+     *
+     * @param array<int, array<int, int>> $third
+     * @param array<int, Point2D> $points
+     */
+    private function restore(array &$third, array $points, int $from, int $to): void
+    {
+        $crossing = $this->getCrossing($third, $points, $from, $to);
+
+        for ($left = 20 * count($crossing) ** 2; $crossing !== [] && $left > 0; $left--) {
+            [$a, $b] = array_shift($crossing);
+            [$c, $d] = [$third[$a][$b], $third[$b][$a]];
+
+            // Невыпуклый четырёхугольник перевернуть нельзя: подождёт соседних.
+            if ($this->turn($points[$c], $points[$a], $points[$d]) <= 0 || $this->turn($points[$d], $points[$b], $points[$c]) <= 0) {
+                $crossing[] = [$a, $b];
+
+                continue;
+            }
+
+            unset($third[$a][$b], $third[$b][$a]);
+            $this->add($third, $a, $d, $c);
+            $this->add($third, $d, $b, $c);
+
+            if ($this->isCrossing($points[$from], $points[$to], $points[$c], $points[$d])
+                && ! in_array($c, [$from, $to], true) && ! in_array($d, [$from, $to], true)) {
+                $crossing[] = [$c, $d];
+            }
+        }
+    }
+
+    /**
+     * Стороны, которые пересекает отрезок, по порядку от его начала.
+     *
+     * @param array<int, array<int, int>> $third
+     * @param array<int, Point2D> $points
+     *
+     * @return list<array{int, int}>
+     */
+    private function getCrossing(array $third, array $points, int $from, int $to): array
+    {
+        if (isset($third[$from][$to]) || isset($third[$to][$from])) {
+            return [];
+        }
+
+        foreach ($third[$from] as $a => $b) {
+            if (! $this->isCrossing($points[$from], $points[$to], $points[$a], $points[$b])) {
+                continue;
+            }
+
+            $result = [[$a, $b]];
+
+            while (isset($third[$b][$a]) && $third[$b][$a] !== $to) {
+                $next = $third[$b][$a];
+                [$a, $b] = $this->isCrossing($points[$from], $points[$to], $points[$a], $points[$next]) ? [$a, $next] : [$next, $b];
+                $result[] = [$a, $b];
+            }
+
+            return $result;
+        }
+
+        return [];
+    }
+
+    private function isCrossing(Point2D $a, Point2D $b, Point2D $c, Point2D $d): bool
+    {
+        return $this->turn($a, $b, $c) * $this->turn($a, $b, $d) < 0 && $this->turn($c, $d, $a) * $this->turn($c, $d, $b) < 0;
     }
 
     /**

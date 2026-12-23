@@ -57,16 +57,24 @@ final class WireNet
         $this->count($route, 1);
     }
 
+    public function take(int|string $wire): void
+    {
+        $this->count($this->routes[$wire], -1);
+        unset($this->routes[$wire]);
+    }
+
     /**
      * Переложить провода по одному, пока становится дешевле: первые
      * ложились, ещё не зная, где пройдут остальные.
+     *
+     * @param array<int|string, true>|null $wires только эти; null — все
      */
-    public function reroute(): void
+    public function reroute(?array $wires = null): void
     {
         do {
             $better = false;
 
-            foreach ($this->routes as $wire => $route) {
+            foreach ($wires === null ? $this->routes : array_intersect_key($this->routes, $wires) as $wire => $route) {
                 $this->count($route, -1);
                 $next = $this->findRoute($route[0], $route[count($route) - 1], null) ?? $route;
 
@@ -84,8 +92,10 @@ final class WireNet
     /**
      * Убрать трассы, чьим проводам вместе дешевле пойти по соседним:
      * поодиночке им с трассы не уйти, пока на ней остаются другие.
+     *
+     * @param array<int|string, true>|null $nodes только трассы у этих узлов; null — все
      */
-    public function thin(): void
+    public function thin(?array $nodes = null): void
     {
         do {
             $better = false;
@@ -93,7 +103,7 @@ final class WireNet
 
             foreach ($this->used as $a => $others) {
                 foreach ($others as $b => $width) {
-                    if ($a < $b) {
+                    if ($a < $b && ($nodes === null || isset($nodes[$a]) || isset($nodes[$b]))) {
                         $trunks[] = [$width, $a, $b];
                     }
                 }

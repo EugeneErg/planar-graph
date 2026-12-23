@@ -19,6 +19,8 @@ use EugeneErg\Graphs\ValueObjects\Point2D;
  * чередоваться концам не даёт порядок проводов, поэтому пересечений нет
  * по построению, а не по проверке. У проводов в изоляции порядок подбирает
  * `WireOrderService`, а у нижнего провода на пересечении остаётся разрыв.
+ *
+ * @phpstan-import-type Box from GeometryService
  */
 final readonly class HarnessGeometryService
 {
@@ -43,20 +45,34 @@ final readonly class HarnessGeometryService
 
     /**
      * @param array<int, Point2D> $places места узлов каркаса, масштаб любой
+     * @param array<int, Box> $boxes прямоугольники вершин в том же масштабе: чужие провода их обходят
+     * @param bool $isTight растягивать рисунок только под необходимое: плавные повороты — где для них есть место
      */
-    public function draw(Harness $harness, array $places): HarnessDrawing
+    public function draw(Harness $harness, array $places, array $boxes = [], bool $isTight = false): HarnessDrawing
     {
         $bundles = $this->getBundles($harness, $places);
         $isHub = array_flip($harness->hubs);
-        $places = $this->scale($places, $this->getUnit($bundles, $places));
-        $radii = [];
+        $unit = $this->getUnit($bundles, $places);
+        [$places, $boxes] = [$this->scale($places, $unit), self::scaleBoxes($boxes, $unit)];
+        $radii = $wanted = [];
 
         foreach ($harness->rotation as $node => $around) {
-            $radii[$node] = $this->getRadius($node, $around, $bundles, $places, isset($isHub[$node]));
+            $widest = max([1, ...array_map(static fn (int $other): int => count($bundles[min($node, $other).'-'.max($node, $other)][2]), $around)]);
+            $least = $this->getNodeRadius($widest, isset($isHub[$node]));
+            $radii[$node] = $this->getRadius($node, $around, $bundles, $places, $least);
+            // Такой круг нужен, чтобы провода в развилке поворачивали плавно.
+            $wanted[$node] = isset($isHub[$node])
+                ? $this->getRadius($node, $around, $bundles, $places, $widest * $this->pitch * 1.3 + $this->vertexRadius)
+                : $radii[$node];
         }
 
+        $radii = $isTight ? $radii : $wanted;
+
         // Не хватает места — растягивается весь рисунок, форма та же.
-        $places = $this->scale($places, $this->getStretch($bundles, $places, $radii));
+        $stretch = $this->getStretch($bundles, $places, $radii);
+        $stretch = max($stretch, $this->getBoxStretch($harness, $bundles, $places, $radii, $boxes, $stretch));
+        [$places, $boxes] = [$this->scale($places, $stretch), self::scaleBoxes($boxes, $stretch)];
+        $radii = $this->widen($radii, $wanted, $bundles, $places, $isHub, $boxes);
         $wires = [];
 
         foreach ($harness->routes as $edge => $route) {
@@ -75,23 +91,25 @@ final readonly class HarnessGeometryService
         return new HarnessDrawing(
             array_diff_key($places, $isHub),
             $wires,
-            $this->getTies($bundles, $places, $radii),
+            $this->getTies($bundles, $places, $radii, $boxes),
             array_values(array_map(static fn (array $bundle): array => $bundle[2], $bundles)),
             $trench,
             $wire,
             $this->getBridges($harness, $bundles, $places, $radii),
+            array_intersect_key($places, $isHub),
+            $harness->routes,
         );
     }
 
     /**
      * Наименьший радиус узла, у которого самая широкая трасса — в столько
-     * проводов.
+     * проводов: меньше в круг не войдут её края.
      */
     public function getNodeRadius(int $widest, bool $isHub): float
     {
         $width = $widest * $this->pitch;
 
-        return $isHub ? $width * 1.3 + $this->vertexRadius : max($this->vertexRadius, $width * 0.65);
+        return $isHub ? $width * 0.65 + self::GAP : max($this->vertexRadius, $width * 0.65);
     }
 
     /**
@@ -224,8 +242,9 @@ final readonly class HarnessGeometryService
      * @param list<int> $around
      * @param array<string, array{int, int, list<string>}> $bundles
      * @param array<int, Point2D> $places
+     * @param float $radius меньше нельзя
      */
-    private function getRadius(int $node, array $around, array $bundles, array $places, bool $isHub): float
+    private function getRadius(int $node, array $around, array $bundles, array $places, float $radius): float
     {
         $trunks = [];
 
@@ -235,7 +254,6 @@ final readonly class HarnessGeometryService
         }
 
         usort($trunks, static fn (array $a, array $b): int => $a[0] <=> $b[0]);
-        $radius = $this->getNodeRadius(max([1, ...array_column($trunks, 1)]), $isHub);
 
         foreach ($trunks as $index => [$angle, $width]) {
             [$nextAngle, $nextWidth] = $trunks[($index + 1) % count($trunks)];
@@ -250,6 +268,53 @@ final readonly class HarnessGeometryService
         }
 
         return $radius;
+    }
+
+    /**
+     * Дать развилкам плавные повороты там, где для них есть место: рисунок
+     * растягивается только под самое необходимое.
+     *
+     * @param array<int, float> $radii
+     * @param array<int, float> $wanted
+     * @param array<string, array{int, int, list<string>}> $bundles
+     * @param array<int, Point2D> $places
+     * @param array<int, int> $isHub
+     * @param array<int, Box> $boxes
+     *
+     * @return array<int, float>
+     */
+    private function widen(array $radii, array $wanted, array $bundles, array $places, array $isHub, array $boxes): array
+    {
+        $result = $radii;
+
+        foreach (array_intersect_key($places, $isHub) as $node => $place) {
+            $more = $wanted[$node] - $radii[$node];
+            $part = 1.0;
+
+            // Соседи делят просвет между собой: каждый получает одну и ту же
+            // долю того, чего ему не хватает.
+            foreach ($places as $other => $point) {
+                if ($other !== $node) {
+                    $free = $this->geometry->distance($place, $point) - $radii[$node] - $radii[$other] - self::GAP;
+                    $part = min($part, $free / max($more + $wanted[$other] - $radii[$other], 1e-9));
+                }
+            }
+
+            foreach ($bundles as [$a, $b, $edges]) {
+                if ($node !== $a && $node !== $b) {
+                    $free = $this->geometry->distanceToSegment($place, $places[$a], $places[$b]) - $radii[$node] - $this->getTrunkHalf(count($edges));
+                    $part = min($part, $free / max($more, 1e-9));
+                }
+            }
+
+            foreach ($boxes as $box) {
+                $part = min($part, (sqrt($this->geometry->getBoxGap($place, $place, $box)[0]) - $radii[$node]) / max($more, 1e-9));
+            }
+
+            $result[$node] = $radii[$node] + max($part, 0.0) * $more;
+        }
+
+        return $result;
     }
 
     /**
@@ -277,6 +342,111 @@ final readonly class HarnessGeometryService
                     $result = max($result, $need / max($this->geometry->distanceToSegment($place, $places[$a], $places[$b]), 1e-9));
                 }
             }
+        }
+
+        return $result;
+    }
+
+    /**
+     * Во сколько раз растянуть, чтобы провода не заходили под чужие вершины.
+     *
+     * Круг развилки бывает большим из-за острого угла между двумя трассами,
+     * а провода занимают в нём лишь полосу. Поэтому прямоугольник сверяется
+     * с самими дугами, а не с кругом.
+     *
+     * @param array<string, array{int, int, list<string>}> $bundles
+     * @param array<int, Point2D> $places
+     * @param array<int, float> $radii
+     * @param array<int, Box> $boxes
+     */
+    private function getBoxStretch(Harness $harness, array $bundles, array $places, array $radii, array $boxes, float $least): float
+    {
+        $result = $most = $least;
+        $near = [];
+
+        foreach ($boxes as $vertex => $box) {
+            foreach ($bundles as [$a, $b, $edges]) {
+                if ($vertex !== $a && $vertex !== $b) {
+                    $result = max($result, $this->getTrunkHalf(count($edges)) / max(sqrt($this->geometry->getBoxGap($places[$a], $places[$b], $box)[0]), 1e-9));
+                }
+            }
+
+            foreach ($harness->hubs as $hub) {
+                $need = $radii[$hub] / max(sqrt($this->geometry->getBoxGap($places[$hub], $places[$hub], $box)[0]), 1e-9);
+
+                if ($need > $least) {
+                    $near[$hub][$vertex] = $need;
+                    $most = max($most, $need);
+                }
+            }
+        }
+
+        while ($result < $most && $this->isUnderBox($harness, $bundles, $this->scale($places, $result), $radii, self::scaleBoxes($boxes, $result), $near, $result)) {
+            $result = min($most, $result * 1.06);
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param array<string, array{int, int, list<string>}> $bundles
+     * @param array<int, Point2D> $places
+     * @param array<int, float> $radii
+     * @param array<int, Box> $boxes
+     * @param array<int, array<int, float>> $near развилка => вершина => растяжка, при которой круг её уже не задевает
+     */
+    private function isUnderBox(Harness $harness, array $bundles, array $places, array $radii, array $boxes, array $near, float $stretch): bool
+    {
+        foreach ($harness->routes as $edge => $route) {
+            for ($i = 1; $i < count($route) - 1; $i++) {
+                $hub = $route[$i];
+                $close = array_filter($near[$hub] ?? [], static fn (float $need): bool => $need > $stretch);
+
+                if ($close === []) {
+                    continue;
+                }
+
+                $from = $this->getGate($edge, $hub, $route[$i - 1], $bundles, $places, $radii);
+                $arc = $this->getArc($places[$hub], $radii[$hub], $from, $this->getGate($edge, $hub, $route[$i + 1], $bundles, $places, $radii));
+
+                foreach (array_keys($close) as $vertex) {
+                    // Под своей вершиной проводу быть можно.
+                    if (in_array($vertex, [$route[0], $route[count($route) - 1]], true)) {
+                        continue;
+                    }
+
+                    foreach ($this->getPoints($from, $arc) as $point) {
+                        if ($this->geometry->getBoxGap($point, $point, $boxes[$vertex])[0] < $this->wireWidth ** 2) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Точки вдоль куска провода.
+     *
+     * @return list<Point2D>
+     */
+    private function getPoints(Point2D $from, WirePiece $piece): array
+    {
+        $to = $piece->to;
+        $length = $this->geometry->distance($from, $to);
+        $radius = $piece->radius;
+        // Насколько дуга выгнута в сторону от хорды.
+        $bow = $radius === null || $length <= 0.0 ? 0.0 : $radius - sqrt(max(0.0, $radius ** 2 - $length ** 2 / 4));
+        $side = $piece->clockwise ? 1 : -1;
+        $along = $this->getDirection($from, $to);
+        $result = [];
+
+        for ($i = 0; $i <= 12; $i++) {
+            $part = $i / 12;
+            // Парабола вместо дуги: дуги развилок не длиннее четверти круга.
+            $result[] = self::shift($from, $along, $length * $part, -$side * $bow * 4 * $part * (1 - $part));
         }
 
         return $result;
@@ -466,26 +636,30 @@ final readonly class HarnessGeometryService
      * @param array<string, array{int, int, list<string>}> $bundles
      * @param array<int, Point2D> $places
      * @param array<int, float> $radii
+     * @param array<int, Box> $boxes
      *
      * @return list<array{Point2D, Point2D}>
      */
-    private function getTies(array $bundles, array $places, array $radii): array
+    private function getTies(array $bundles, array $places, array $radii, array $boxes): array
     {
         $result = [];
 
         foreach ($bundles as [$a, $b, $edges]) {
-            $free = $this->geometry->distance($places[$a], $places[$b]) - $radii[$a] - $radii[$b];
+            $along = $this->getDirection($places[$a], $places[$b]);
+            // Под самой вершиной стяжки не видно.
+            $start = max($radii[$a], $this->getExit($places[$a], $along, $boxes[$a] ?? null));
+            $end = max($radii[$b], $this->getExit($places[$b], $this->getDirection($places[$b], $places[$a]), $boxes[$b] ?? null));
+            $free = $this->geometry->distance($places[$a], $places[$b]) - $start - $end;
 
             if (count($edges) < 2 || $free < 10) {
                 continue;
             }
 
-            $along = $this->getDirection($places[$a], $places[$b]);
             $half = count($edges) * $this->pitch / 2 + 1.6;
             $count = max(1, (int) round($free / 75));
 
             for ($i = 0; $i < $count; $i++) {
-                $distance = $radii[$a] + $free * ($i + 0.5) / $count;
+                $distance = $start + $free * ($i + 0.5) / $count;
                 $result[] = [self::shift($places[$a], $along, $distance, -$half), self::shift($places[$a], $along, $distance, $half)];
             }
         }
@@ -501,6 +675,35 @@ final readonly class HarnessGeometryService
     private function scale(array $places, float $factor): array
     {
         return array_map(static fn (Point2D $point): Point2D => new Point2D($point->x * $factor, $point->y * $factor), $places);
+    }
+
+    /**
+     * @param array<int, Box> $boxes
+     *
+     * @return array<int, Box>
+     */
+    private static function scaleBoxes(array $boxes, float $factor): array
+    {
+        return array_map(static fn (array $box): array => [$box[0] * $factor, $box[1] * $factor, $box[2] * $factor, $box[3] * $factor], $boxes);
+    }
+
+    /**
+     * Сколько идти из вершины до края её прямоугольника.
+     *
+     * @param Box|null $box
+     */
+    private function getExit(Point2D $from, Point2D $along, ?array $box): float
+    {
+        if ($box === null) {
+            return 0.0;
+        }
+
+        [$left, $top, $right, $bottom] = $box;
+
+        return min(
+            max(($left - $from->x) / ($along->x ?: 1e-300), ($right - $from->x) / ($along->x ?: 1e-300)),
+            max(($top - $from->y) / ($along->y ?: 1e-300), ($bottom - $from->y) / ($along->y ?: 1e-300)),
+        );
     }
 
     private function getDirection(Point2D $from, Point2D $to): Point2D

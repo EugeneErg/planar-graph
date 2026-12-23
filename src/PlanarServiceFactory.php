@@ -26,9 +26,11 @@ use EugeneErg\Graphs\Services\GeometryService;
 use EugeneErg\Graphs\Services\GraphService;
 use EugeneErg\Graphs\Services\HarnessGeometryService;
 use EugeneErg\Graphs\Services\HarnessLayoutService;
+use EugeneErg\Graphs\Services\HarnessNetworkService;
 use EugeneErg\Graphs\Services\HarnessPlaceService;
 use EugeneErg\Graphs\Services\HarnessSvgService;
 use EugeneErg\Graphs\Services\HarnessTopologyService;
+use EugeneErg\Graphs\Services\HubPlaceService;
 use EugeneErg\Graphs\Services\IntersectionService;
 use EugeneErg\Graphs\Services\LayeredLayoutService;
 use EugeneErg\Graphs\Services\LayeredSvgService;
@@ -211,11 +213,13 @@ final class PlanarServiceFactory
     private function harnessPlace(): HarnessPlaceService
     {
         return new HarnessPlaceService(
-            new TriangulationService(),
-            new MinimizerService(),
-            $this->motion(),
+            new HarnessNetworkService(new TriangulationService(), $this->geometry()),
+            new HubPlaceService(
+                new MinimizerService(),
+                $this->geometry(),
+                new HarnessGeometryService($this->geometry(), new WireOrderService()),
+            ),
             $this->geometry(),
-            new HarnessGeometryService($this->geometry(), new WireOrderService()),
         );
     }
 

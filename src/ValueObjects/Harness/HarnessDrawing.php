@@ -21,6 +21,9 @@ final readonly class HarnessDrawing
      * @param float $trench общая длина трасс: сколько прокладывать
      * @param float $wire общая длина проводов: сколько резать
      * @param array<string, list<array{Point2D, Point2D}>> $bridges ребро => отрезки, где его провод лежит поверх чужого
+     * @param array<int, Point2D> $hubs развилки и изгибы; номера, которых нет у вершин
+     * @param array<string, non-empty-list<int>> $routes ребро «a-b» => вершины и развилки от a к b. Вместе с `$hubs`
+     *     этого хватает, чтобы рисунок потом правился (`HarnessLayoutService::patch`)
      */
     public function __construct(
         public array $vertexes,
@@ -30,6 +33,8 @@ final readonly class HarnessDrawing
         public float $trench,
         public float $wire,
         public array $bridges = [],
+        public array $hubs = [],
+        public array $routes = [],
     ) {
     }
 
