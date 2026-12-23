@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EugeneErg\Graphs;
 
+use EugeneErg\Graphs\Services\BlockDiagramService;
 use EugeneErg\Graphs\Services\ArenaGeometry;
 use EugeneErg\Graphs\Services\BallCameraService;
 use EugeneErg\Graphs\Services\BallGeometryService;
@@ -179,6 +180,14 @@ final class PlanarServiceFactory
             new PadSizeService(),
             new LayeredSvgService(),
         );
+    }
+
+    /**
+     * Блоки с размерами и линии под прямыми углами, на своих местах тоже.
+     */
+    public function blockDiagram(): BlockDiagramService
+    {
+        return new BlockDiagramService($this->layers(), $this->orthogonal(), new PadSizeService(), new SheetPathService());
     }
 
     /**

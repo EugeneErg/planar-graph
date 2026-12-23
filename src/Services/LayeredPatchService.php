@@ -202,7 +202,7 @@ final readonly class LayeredPatchService
     private function clear(LayeredSheet $sheet, array $box): void
     {
         for ($layer = 0; $layer < $sheet->countLayers(); $layer++) {
-            foreach ($this->getTouched($sheet->traces($layer), [[$box[0], $box[1]], [$box[2], $box[3]]]) as $edge) {
+            foreach (SheetPathService::getTouched($sheet->traces($layer), [[$box[0], $box[1]], [$box[2], $box[3]]]) as $edge) {
                 $sheet->removeTrace($edge);
             }
         }
@@ -242,7 +242,7 @@ final readonly class LayeredPatchService
                 $over = $this->getBest($sheet, $a, $b, crossing: $crossing, limit: $free['cost'] ?? INF);
 
                 if ($over !== null) {
-                    foreach ($this->getTouched($sheet->traces($over['layer']), $over['points']) as $other) {
+                    foreach (SheetPathService::getTouched($sheet->traces($over['layer']), $over['points']) as $other) {
                         $sheet->removeTrace($other);
                         $ripped[$other] = ($ripped[$other] ?? 0) + 1;
                         $lost[] = $other;
@@ -312,42 +312,6 @@ final readonly class LayeredPatchService
     }
 
     /**
-     * Дорожки, к которым ломаная подходит ближе шага. Две точки по диагонали
-     * — прямоугольник.
-     *
-     * @param array<string, list<array{float, float}>> $traces
-     * @param list<array{float, float}> $points
-     *
-     * @return list<string>
-     */
-    private function getTouched(array $traces, array $points): array
-    {
-        $boxes = [];
-
-        for ($index = 1; $index < count($points); $index++) {
-            $boxes[] = SheetPathService::grow(self::getBox($points[$index - 1], $points[$index]), SheetPathService::CLEARANCE);
-        }
-
-        $result = [];
-
-        foreach ($traces as $edge => $trace) {
-            for ($index = 1; $index < count($trace); $index++) {
-                $segment = self::getBox($trace[$index - 1], $trace[$index]);
-
-                foreach ($boxes as $area) {
-                    if (SheetPathService::isTouching($segment, $area)) {
-                        $result[] = $edge;
-
-                        continue 3;
-                    }
-                }
-            }
-        }
-
-        return $result;
-    }
-
-    /**
      * Дорожка протиснулась в щель: раздвинуть всё, к чему она подошла ближе
      * шага.
      */
@@ -360,14 +324,14 @@ final readonly class LayeredPatchService
                 break;
             }
 
-            $segment = self::getBox($points[$index], $points[$index + 1]);
+            $segment = SheetPathService::getBox($points[$index], $points[$index + 1]);
             $axis = $segment[0] === $segment[2] ? 0 : 1;
             $side = 1 - $axis;
             $gaps = [INF, INF];
 
             foreach ($sheet->traces($layer) as $other => $trace) {
                 for ($k = 1; $other !== $edge && $k < count($trace); $k++) {
-                    $box = self::getBox($trace[$k - 1], $trace[$k]);
+                    $box = SheetPathService::getBox($trace[$k - 1], $trace[$k]);
 
                     // Рядом — значит и вдоль отрезка не дальше шага.
                     if ($box[$side] >= $segment[$side + 2] + SheetPathService::CLEARANCE || $box[$side + 2] <= $segment[$side] - SheetPathService::CLEARANCE) {
@@ -402,16 +366,5 @@ final readonly class LayeredPatchService
                 $edge === $axis ? $sheet->spread($axis, $line, SheetPathService::CLEARANCE, 0) : $sheet->spread($axis, $line, 0, SheetPathService::CLEARANCE);
             }
         }
-    }
-
-    /**
-     * @param array{float, float} $p
-     * @param array{float, float} $q
-     *
-     * @return Box
-     */
-    private static function getBox(array $p, array $q): array
-    {
-        return [min($p[0], $q[0]), min($p[1], $q[1]), max($p[0], $q[0]), max($p[1], $q[1])];
     }
 }

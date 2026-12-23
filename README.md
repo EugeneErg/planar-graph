@@ -193,6 +193,22 @@ $drawing = $factory->orthogonal()->connectionsToDrawing($connections, new SliceA
 на сетке только четыре стороны. Рёбра подходят к краю прямоугольника,
 `$drawing->boxes` — его углы.
 
+### Схема из блоков
+
+Блоки с размерами и линии под прямыми углами. Линии не заходят под чужие
+блоки и не ложатся друг на друга, а пересекаются только поперёк.
+
+```php
+$diagram = $factory->blockDiagram();
+$drawing = $diagram->connectionsToDrawing(
+    $connections, new SliceAggregate(new ZeroSlice()),
+    [0 => new PadSize(12, 4), 1 => new PadSize(8, 4)], // в шагах между линиями
+    $places, // null — места выберет раскладка
+);
+// Блок 1 сдвинули: перекладываются только линии, которых это коснулось.
+$drawing = $diagram->patch($drawing, $connections, [1 => new Point2D(40, 9)], $sizes);
+```
+
 ### Рисунок жгутом
 
 Когда рёбра — провода, их удобно вести вместе, как проводку: общими
