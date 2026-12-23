@@ -61,30 +61,53 @@ final readonly class SheetPathService
         $to = $pads[$b];
         $direct = self::distance($from, $to);
         $best = null;
+        $reached = false;
+        $margin = 0.0;
 
         if ($direct >= $limit) {
             return null;
         }
 
         foreach (self::WINDOWS as $margin) {
-            $window = [
-                min($from[0], $to[0]) - $margin,
-                min($from[1], $to[1]) - $margin,
-                max($from[2], $to[2]) + $margin,
-                max($from[3], $to[3]) + $margin,
-            ];
-            $reached = false;
-            $best = $this->search($sheet, $layer, $a, $b, $window, $clearance, $crossing, $limit, $space, $isAcross, $reached);
+            $found = $this->look($sheet, $layer, $a, $b, $margin, $clearance, $crossing, $limit, $space, $isAcross, $reached);
 
-            // Дешевле пути, который выходит за окно, всё равно не бывает.
-            // А за всей платой ходят, только если иначе никак.
-            // И если поиск не дошёл до края окна, снаружи искать нечего.
-            if (! $reached || ($best['cost'] ?? $limit) <= $direct + 2 * $margin || ($best !== null && $margin >= self::WINDOWS[2])) {
+            // Не дошёл поиск до края окна — снаружи искать нечего; и незачем,
+            // если путь через край уже не уложится в предел.
+            if ($found !== null || ! $reached || $limit <= $direct + 2 * $margin) {
+                $best = $found;
+
                 break;
             }
         }
 
+        // Путь, который выходит за окно, длиннее прямого хотя бы на два поля.
+        // Значит, дешевле найденного бывает только в окне вот такой ширины,
+        // и второго поиска достаточно.
+        $wide = $best === null || ! $reached ? 0.0 : min(self::WINDOWS[2], ($best['cost'] - $direct) / 2);
+
+        if ($best !== null && $wide > $margin) {
+            $best = $this->look($sheet, $layer, $a, $b, $wide, $clearance, $crossing, $best['cost'] - self::EPSILON, $space, $isAcross, $reached) ?? $best;
+        }
+
         return $best;
+    }
+
+    /**
+     * Поиск в окне вокруг двух площадок.
+     *
+     * @return Route|null
+     */
+    private function look(LayeredSheet $sheet, int $layer, int $a, int $b, float $margin, float $clearance, float $crossing, float $limit, float $space, bool $isAcross, bool &$reached): ?array
+    {
+        $reached = false;
+        [$from, $to] = [$sheet->pads()[$a], $sheet->pads()[$b]];
+
+        return $this->search($sheet, $layer, $a, $b, [
+            min($from[0], $to[0]) - $margin,
+            min($from[1], $to[1]) - $margin,
+            max($from[2], $to[2]) + $margin,
+            max($from[3], $to[3]) + $margin,
+        ], $clearance, $crossing, $limit, $space, $isAcross, $reached);
     }
 
     /**
@@ -262,28 +285,38 @@ final readonly class SheetPathService
         $queue->setExtractFlags(SplPriorityQueue::EXTR_DATA);
         $cost = [];
         $previous = [];
+        $done = [];
         $order = 0;
         $width = count($xs);
         $height = count($ys);
-        // Цена каждого шага вдоль линии считается, когда линия понадобилась.
+        // Цена каждого шага вдоль линии считается, когда линия понадобилась,
+        // и только по тем препятствиям, через которые линия проходит.
         $steps = [[], []];
+        $over = [[self::sortByLines($ys, 1, $walls[0]), self::sortByLines($ys, 1, $soft[0])], [self::sortByLines($xs, 0, $walls[1]), self::sortByLines($xs, 0, $soft[1])]];
 
-        foreach ($starts as $key => [$i, $j, $axis, , $spent]) {
+        // Место — одним числом: столбец, строка и ось хода. Это самый частый
+        // цикл поиска, и массив на каждое место стоил дороже самого места.
+        foreach ($starts as $key => [$i, $j, , , $spent]) {
             $cost[$key] = $spent;
-            $queue->insert([$i, $j, $axis, $spent], -$spent - $rest($xs[$i], $ys[$j]) - self::LATER * $order++);
+            $queue->insert($key, -$spent - $rest($xs[$i], $ys[$j]) - self::LATER * $order++);
         }
 
         $best = null;
 
         while (! $queue->isEmpty()) {
-            /** @var array{int, int, int<0, 1>, float} $item */
-            $item = $queue->extract();
-            [$i, $j, $axis, $spent] = $item;
-            $key = 2 * ($i * $height + $j) + $axis;
+            /** @var int $key */
+            $key = $queue->extract();
 
-            if ($spent > $cost[$key]) {
+            if (isset($done[$key])) {
                 continue;
             }
+
+            $done[$key] = true;
+            $spent = $cost[$key];
+            $axis = $key & 1;
+            $cell = $key >> 1;
+            $j = $cell % $height;
+            $i = intdiv($cell, $height);
 
             if ($spent + $rest($xs[$i], $ys[$j]) >= $limit) {
                 break;
@@ -292,7 +325,7 @@ final readonly class SheetPathService
             $reached = $reached || $i === 0 || $j === 0 || $i === $width - 1 || $j === $height - 1;
 
             foreach ([0, 1] as $side) {
-                $end = $ends[2 * ($i * $height + $j) + $side] ?? null;
+                $end = $ends[2 * $cell + $side] ?? null;
 
                 if ($end !== null && $spent + $end[4] + ($side === $axis ? 0 : self::BEND) < $limit) {
                     $limit = $spent + $end[4] + ($side === $axis ? 0 : self::BEND);
@@ -300,22 +333,22 @@ final readonly class SheetPathService
                 }
             }
 
-            $steps[0][$j] ??= $this->getSteps($xs, $ys[$j], 0, $walls[0], $soft[0], $crossing, $clearance);
-            $steps[1][$i] ??= $this->getSteps($ys, $xs[$i], 1, $walls[1], $soft[1], $crossing, $clearance);
+            $row = $steps[0][$j] ??= $this->getSteps($xs, 0, $over[0][0][$j] ?? [], $over[0][1][$j] ?? [], $crossing, $clearance);
+            $column = $steps[1][$i] ??= $this->getSteps($ys, 1, $over[1][0][$i] ?? [], $over[1][1][$i] ?? [], $crossing, $clearance);
+            $across = $spent + ($axis === 0 ? 0 : self::BEND);
+            $along = $spent + ($axis === 1 ? 0 : self::BEND);
 
-            foreach ([[$i + 1, $j, 0, $steps[0][$j][$i]], [$i - 1, $j, 0, $steps[0][$j][$i - 1] ?? INF], [$i, $j + 1, 1, $steps[1][$i][$j]], [$i, $j - 1, 1, $steps[1][$i][$j - 1] ?? INF]] as [$u, $v, $next, $price]) {
-                $step = $spent + $price + ($next === $axis ? 0 : self::BEND);
-
-                if ($step >= $limit) {
-                    continue;
-                }
-
-                $nextKey = 2 * ($u * $height + $v) + $next;
-
-                if ($step < ($cost[$nextKey] ?? INF)) {
-                    $cost[$nextKey] = $step;
-                    $previous[$nextKey] = $key;
-                    $queue->insert([$u, $v, $next, $step], -$step - $rest($xs[$u], $ys[$v]) - self::LATER * $order++);
+            foreach ([
+                2 * ($cell + $height) => $across + $row[$i],
+                2 * ($cell - $height) => $across + ($row[$i - 1] ?? INF),
+                2 * ($cell + 1) + 1 => $along + $column[$j],
+                2 * ($cell - 1) + 1 => $along + ($column[$j - 1] ?? INF),
+            ] as $next => $step) {
+                if ($step < $limit && $step < ($cost[$next] ?? INF)) {
+                    $cost[$next] = $step;
+                    $previous[$next] = $key;
+                    $place = $next >> 1;
+                    $queue->insert($next, -$step - $rest($xs[intdiv($place, $height)], $ys[$place % $height]) - self::LATER * $order++);
                 }
             }
         }
@@ -343,14 +376,13 @@ final readonly class SheetPathService
      *
      * @param list<float> $values
      * @param int<0, 1> $axis вдоль какой оси идёт линия
-     * @param list<Box> $walls
+     * @param list<Box> $walls препятствия, через которые линия проходит
      * @param list<Box> $soft
      *
      * @return array<int, float>
      */
-    private function getSteps(array $values, float $line, int $axis, array $walls, array $soft, float $crossing, float $clearance): array
+    private function getSteps(array $values, int $axis, array $walls, array $soft, float $crossing, float $clearance): array
     {
-        $side = 1 - $axis;
         $result = [];
 
         for ($index = 0; $index + 1 < count($values); $index++) {
@@ -361,15 +393,36 @@ final readonly class SheetPathService
 
         foreach ([[$walls, INF], [$soft, $crossing / 2 / $clearance]] as [$boxes, $weight]) {
             foreach ($boxes as $box) {
-                if ($line <= $box[$side] + self::EPSILON || $line >= $box[$side + 2] - self::EPSILON) {
-                    continue;
-                }
-
                 // Края препятствий — сами точки линии, поэтому шаг либо
                 // весь внутри, либо весь снаружи.
                 for ($index = self::indexOf($values, $box[$axis] - self::EPSILON); $index + 1 < count($values) && $values[$index] < $box[$axis + 2] - self::EPSILON; $index++) {
                     $result[$index] += $weight * ($values[$index + 1] - $values[$index]);
                 }
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * Какие препятствия пересекает каждая линия.
+     *
+     * @param list<float> $lines
+     * @param int<0, 1> $side ось, по которой линии отложены
+     * @param list<Box> $boxes
+     *
+     * @return array<int, list<Box>> номер линии => препятствия
+     */
+    private static function sortByLines(array $lines, int $side, array $boxes): array
+    {
+        $result = [];
+        $count = count($lines);
+
+        foreach ($boxes as $box) {
+            $end = $box[$side + 2] - self::EPSILON;
+
+            for ($index = self::indexOf($lines, $box[$side] + self::EPSILON); $index < $count && $lines[$index] < $end; $index++) {
+                $result[$index][] = $box;
             }
         }
 

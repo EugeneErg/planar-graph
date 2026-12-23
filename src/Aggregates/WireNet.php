@@ -109,8 +109,11 @@ final class WireNet
                 }
             }
 
-            // Тонкие раньше: их проводов хватает места у соседей.
-            usort($trunks, static fn (array $x, array $y): int => $x[0] <=> $y[0]);
+            // Тонкие раньше: их проводам хватает места у соседей. Из равных —
+            // длинные: на них экономят больше. Порядок задан до конца, иначе
+            // рисунок зависел бы от того, какую трассу проложили первой.
+            usort($trunks, fn (array $x, array $y): int => [$x[0], round($this->links[$y[1]][$y[2]], 9), $x[1], $x[2]]
+                <=> [$y[0], round($this->links[$x[1]][$x[2]], 9), $y[1], $y[2]]);
 
             foreach ($trunks as [, $a, $b]) {
                 $better = (isset($this->used[$a][$b]) && $this->withdraw($a, $b)) || $better;
