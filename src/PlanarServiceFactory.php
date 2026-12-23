@@ -32,7 +32,9 @@ use EugeneErg\Graphs\Services\HarnessTopologyService;
 use EugeneErg\Graphs\Services\IntersectionService;
 use EugeneErg\Graphs\Services\LayeredLayoutService;
 use EugeneErg\Graphs\Services\LayeredSvgService;
+use EugeneErg\Graphs\Services\LayeredPatchService;
 use EugeneErg\Graphs\Services\LayerService;
+use EugeneErg\Graphs\Services\SheetPathService;
 use EugeneErg\Graphs\Services\MinCostFlowService;
 use EugeneErg\Graphs\Services\MinimizerService;
 use EugeneErg\Graphs\Services\MotionService;
@@ -175,6 +177,14 @@ final class PlanarServiceFactory
             new PadSizeService(),
             new LayeredSvgService(),
         );
+    }
+
+    /**
+     * Правка готовой платы: перекладывается только задетое.
+     */
+    public function layeredPatch(): LayeredPatchService
+    {
+        return new LayeredPatchService(new SheetPathService(), new PadSizeService());
     }
 
     /**
