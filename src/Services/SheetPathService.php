@@ -18,8 +18,13 @@ use SplPriorityQueue;
  * читается. Поэтому время зависит от того, сколько всего вокруг, а не от
  * размера платы.
  *
+ * Чужие дорожки бывают препятствием по-разному, смотря куда идти: поперёк
+ * чужой линии на схеме пройти можно, а вдоль, вплотную к ней, — нет. Поэтому
+ * препятствия хранятся отдельно для хода по каждой оси.
+ *
  * @phpstan-import-type Box from LayeredSheet
  *
+ * @phpstan-type Walls array{list<Box>, list<Box>}
  * @phpstan-type Route array{cost: float, points: list<array{float, float}>}
  */
 final readonly class SheetPathService
@@ -34,6 +39,9 @@ final readonly class SheetPathService
 
     private const float EPSILON = 1e-6;
 
+    /** При равной цене первым идёт тот, кто раньше встал в очередь; одно число вместо пары — вдвое быстрее. */
+    private const float LATER = 1e-10;
+
     /** На сколько окно шире двух площадок; последнее — вся плата. */
     private const array WINDOWS = [8.0, 24.0, 72.0, INF];
 
@@ -41,10 +49,12 @@ final readonly class SheetPathService
      * @param float $clearance насколько близко можно к чужим дорожкам
      * @param float $crossing во что обходится пересечь чужую дорожку; INF — нельзя
      * @param float $limit искать только дешевле этого
+     * @param float $space насколько близко можно к чужим площадкам
+     * @param bool $isAcross пересекать чужие только поперёк, а вдоль держать просвет
      *
      * @return Route|null
      */
-    public function find(LayeredSheet $sheet, int $layer, int $a, int $b, float $clearance = self::CLEARANCE, float $crossing = INF, float $limit = INF): ?array
+    public function find(LayeredSheet $sheet, int $layer, int $a, int $b, float $clearance = self::CLEARANCE, float $crossing = INF, float $limit = INF, float $space = self::CLEARANCE, bool $isAcross = false): ?array
     {
         $pads = $sheet->pads();
         $from = $pads[$a];
@@ -64,7 +74,7 @@ final readonly class SheetPathService
                 max($from[3], $to[3]) + $margin,
             ];
             $reached = false;
-            $best = $this->search($sheet, $layer, $a, $b, $window, $clearance, $crossing, $limit, $reached);
+            $best = $this->search($sheet, $layer, $a, $b, $window, $clearance, $crossing, $limit, $space, $isAcross, $reached);
 
             // Дешевле пути, который выходит за окно, всё равно не бывает.
             // А за всей платой ходят, только если иначе никак.
@@ -83,47 +93,54 @@ final readonly class SheetPathService
      *
      * @return Route|null
      */
-    private function search(LayeredSheet $sheet, int $layer, int $a, int $b, array $window, float $clearance, float $crossing, float $limit, bool &$reached): ?array
+    private function search(LayeredSheet $sheet, int $layer, int $a, int $b, array $window, float $clearance, float $crossing, float $limit, float $space, bool $isAcross, bool &$reached): ?array
     {
         $pads = $sheet->pads();
-        $walls = [];
-        $soft = [];
+        $blocks = [];
 
         foreach ($pads as $vertex => $box) {
             if ($vertex !== $a && $vertex !== $b && self::isTouching($box, $window)) {
-                $walls[] = self::grow($box, self::CLEARANCE);
+                $blocks[] = self::grow($box, $space);
             }
         }
 
-        $others = [];
+        $walls = [$blocks, $blocks];
+        $soft = [[], []];
 
         foreach ($sheet->traces($layer) as $points) {
             for ($index = 1; $index < count($points); $index++) {
                 [[$x, $y], [$u, $v]] = [$points[$index - 1], $points[$index]];
                 $box = [min($x, $u), min($y, $v), max($x, $u), max($y, $v)];
 
-                if (self::isTouching($box, $window)) {
-                    $others[] = self::grow($box, $clearance);
+                // Отрезок без толщины: край окна ему помехой не считается.
+                if (! self::isTouching(self::grow($box, $clearance), $window)) {
+                    continue;
+                }
+
+                $box = self::grow($box, $clearance);
+
+                foreach ([0, 1] as $axis) {
+                    $isAlong = $axis === 0 ? $y === $v : $x === $u;
+
+                    if ($crossing < INF && ! ($isAcross && $isAlong)) {
+                        $soft[$axis][] = $box;
+                    } else {
+                        $walls[$axis][] = $box;
+                    }
                 }
             }
         }
 
-        if ($crossing < INF) {
-            $soft = $others;
-        } else {
-            array_push($walls, ...$others);
-        }
-
-        $own = [self::grow($pads[$a], self::CLEARANCE), self::grow($pads[$b], self::CLEARANCE)];
+        $own = [self::grow($pads[$a], $space), self::grow($pads[$b], $space)];
         $straight = $this->getStraight($pads[$a], $pads[$b], $walls, $soft, $crossing, $clearance);
-        $boxes = [...$walls, ...$soft, ...$own];
+        $boxes = [...$walls[0], ...$soft[0], ...$own];
         $xs = self::getLines($boxes, [$pads[$a], $pads[$b]], 0, $window);
         $ys = self::getLines($boxes, [$pads[$a], $pads[$b]], 1, $window);
-        $starts = $this->getPorts($pads[$a], $xs, $ys, $walls, $soft, $crossing, $clearance);
-        $ends = $this->getPorts($pads[$b], $xs, $ys, $walls, $soft, $crossing, $clearance);
+        $starts = $this->getPorts($pads[$a], $xs, $ys, $walls, $soft, $crossing, $clearance, $space);
+        $ends = $this->getPorts($pads[$b], $xs, $ys, $walls, $soft, $crossing, $clearance, $space);
         $found = $starts === [] || $ends === []
             ? null
-            : $this->walk($xs, $ys, $starts, $ends, [...$walls, ...$own], $soft, $own[1], $crossing, $clearance, min($limit, $straight['cost'] ?? INF), $reached);
+            : $this->walk($xs, $ys, $starts, $ends, [[...$walls[0], ...$own], [...$walls[1], ...$own]], $soft, $own[1], $crossing, $clearance, min($limit, $straight['cost'] ?? INF), $reached);
 
         return $found ?? (($straight['cost'] ?? INF) < $limit ? $straight : null);
     }
@@ -133,8 +150,8 @@ final readonly class SheetPathService
      *
      * @param Box $from
      * @param Box $to
-     * @param list<Box> $walls
-     * @param list<Box> $soft
+     * @param Walls $walls
+     * @param Walls $soft
      *
      * @return Route|null
      */
@@ -154,7 +171,7 @@ final readonly class SheetPathService
 
             $lines = [($low + $high) / 2, $low, $high];
 
-            foreach ([...$walls, ...$soft] as $box) {
+            foreach ([...$walls[$axis], ...$soft[$axis]] as $box) {
                 array_push($lines, $box[$side], $box[$side + 2]);
             }
 
@@ -165,7 +182,7 @@ final readonly class SheetPathService
 
                 $p = $axis === 0 ? [$start, $line] : [$line, $start];
                 $q = $axis === 0 ? [$end, $line] : [$line, $end];
-                $cost = $this->getPrice($p, $q, $walls, $soft, $crossing, $clearance);
+                $cost = $this->getPrice($p, $q, $walls[$axis], $soft[$axis], $crossing, $clearance);
 
                 if ($cost < ($best['cost'] ?? INF)) {
                     $best = ['cost' => $cost, 'points' => [$p, $q]];
@@ -183,12 +200,12 @@ final readonly class SheetPathService
      * @param Box $pad
      * @param list<float> $xs
      * @param list<float> $ys
-     * @param list<Box> $walls
-     * @param list<Box> $soft
+     * @param Walls $walls
+     * @param Walls $soft
      *
      * @return array<int, array{int, int, int<0, 1>, array{float, float}, float}> столбец, строка, ось хода, край, цена
      */
-    private function getPorts(array $pad, array $xs, array $ys, array $walls, array $soft, float $crossing, float $clearance): array
+    private function getPorts(array $pad, array $xs, array $ys, array $walls, array $soft, float $crossing, float $clearance, float $space): array
     {
         $ports = [];
         [$cornerX, $cornerY] = [self::getCorner($pad, 0), self::getCorner($pad, 1)];
@@ -197,11 +214,11 @@ final readonly class SheetPathService
         $rows = array_flip(array_map(strval(...), $ys));
 
         foreach ([[$pad[0], -1], [$pad[2], 1]] as [$edge, $sign]) {
-            $column = $columns[(string) ($edge + $sign * self::CLEARANCE)] ?? null;
+            $column = $columns[(string) ($edge + $sign * $space)] ?? null;
 
             foreach ($ys as $row => $y) {
                 if ($column !== null && $y >= $pad[1] + $cornerY && $y <= $pad[3] - $cornerY) {
-                    $cost = $this->getPrice([$edge, $y], [$xs[$column], $y], $walls, $soft, $crossing, $clearance);
+                    $cost = $this->getPrice([$edge, $y], [$xs[$column], $y], $walls[0], $soft[0], $crossing, $clearance);
 
                     if ($cost < INF) {
                         $ports[2 * ($column * $height + $row)] = [$column, $row, 0, [$edge, $y], $cost];
@@ -211,11 +228,11 @@ final readonly class SheetPathService
         }
 
         foreach ([[$pad[1], -1], [$pad[3], 1]] as [$edge, $sign]) {
-            $row = $rows[(string) ($edge + $sign * self::CLEARANCE)] ?? null;
+            $row = $rows[(string) ($edge + $sign * $space)] ?? null;
 
             foreach ($xs as $column => $x) {
                 if ($row !== null && $x >= $pad[0] + $cornerX && $x <= $pad[2] - $cornerX) {
-                    $cost = $this->getPrice([$x, $edge], [$x, $ys[$row]], $walls, $soft, $crossing, $clearance);
+                    $cost = $this->getPrice([$x, $edge], [$x, $ys[$row]], $walls[1], $soft[1], $crossing, $clearance);
 
                     if ($cost < INF) {
                         $ports[2 * ($column * $height + $row) + 1] = [$column, $row, 1, [$x, $edge], $cost];
@@ -232,8 +249,8 @@ final readonly class SheetPathService
      * @param list<float> $ys
      * @param array<int, array{int, int, int<0, 1>, array{float, float}, float}> $starts
      * @param array<int, array{int, int, int<0, 1>, array{float, float}, float}> $ends
-     * @param list<Box> $walls
-     * @param list<Box> $soft
+     * @param Walls $walls
+     * @param Walls $soft
      * @param Box $target
      *
      * @return Route|null
@@ -253,7 +270,7 @@ final readonly class SheetPathService
 
         foreach ($starts as $key => [$i, $j, $axis, , $spent]) {
             $cost[$key] = $spent;
-            $queue->insert([$i, $j, $axis, $spent], [-$spent - $rest($xs[$i], $ys[$j]), $order--]);
+            $queue->insert([$i, $j, $axis, $spent], -$spent - $rest($xs[$i], $ys[$j]) - self::LATER * $order++);
         }
 
         $best = null;
@@ -283,8 +300,8 @@ final readonly class SheetPathService
                 }
             }
 
-            $steps[0][$j] ??= $this->getSteps($xs, $ys[$j], 0, $walls, $soft, $crossing, $clearance);
-            $steps[1][$i] ??= $this->getSteps($ys, $xs[$i], 1, $walls, $soft, $crossing, $clearance);
+            $steps[0][$j] ??= $this->getSteps($xs, $ys[$j], 0, $walls[0], $soft[0], $crossing, $clearance);
+            $steps[1][$i] ??= $this->getSteps($ys, $xs[$i], 1, $walls[1], $soft[1], $crossing, $clearance);
 
             foreach ([[$i + 1, $j, 0, $steps[0][$j][$i]], [$i - 1, $j, 0, $steps[0][$j][$i - 1] ?? INF], [$i, $j + 1, 1, $steps[1][$i][$j]], [$i, $j - 1, 1, $steps[1][$i][$j - 1] ?? INF]] as [$u, $v, $next, $price]) {
                 $step = $spent + $price + ($next === $axis ? 0 : self::BEND);
@@ -298,7 +315,7 @@ final readonly class SheetPathService
                 if ($step < ($cost[$nextKey] ?? INF)) {
                     $cost[$nextKey] = $step;
                     $previous[$nextKey] = $key;
-                    $queue->insert([$u, $v, $next, $step], [-$step - $rest($xs[$u], $ys[$v]), $order--]);
+                    $queue->insert([$u, $v, $next, $step], -$step - $rest($xs[$u], $ys[$v]) - self::LATER * $order++);
                 }
             }
         }
@@ -512,5 +529,52 @@ final readonly class SheetPathService
     public static function distance(array $a, array $b): float
     {
         return max($b[0] - $a[2], 0.0, $a[0] - $b[2]) + max($b[1] - $a[3], 0.0, $a[1] - $b[3]);
+    }
+
+    /**
+     * Дорожки, к которым ломаная подходит ближе шага. Две точки по диагонали
+     * — прямоугольник.
+     *
+     * @param array<string, list<array{float, float}>> $traces
+     * @param list<array{float, float}> $points
+     *
+     * @return list<string>
+     */
+    public static function getTouched(array $traces, array $points): array
+    {
+        $boxes = [];
+
+        for ($index = 1; $index < count($points); $index++) {
+            $boxes[] = self::grow(self::getBox($points[$index - 1], $points[$index]), self::CLEARANCE);
+        }
+
+        $result = [];
+
+        foreach ($traces as $edge => $trace) {
+            for ($index = 1; $index < count($trace); $index++) {
+                $segment = self::getBox($trace[$index - 1], $trace[$index]);
+
+                foreach ($boxes as $area) {
+                    if (self::isTouching($segment, $area)) {
+                        $result[] = $edge;
+
+                        continue 3;
+                    }
+                }
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param array{float, float} $p
+     * @param array{float, float} $q
+     *
+     * @return Box
+     */
+    public static function getBox(array $p, array $q): array
+    {
+        return [min($p[0], $q[0]), min($p[1], $q[1]), max($p[0], $q[0]), max($p[1], $q[1])];
     }
 }
