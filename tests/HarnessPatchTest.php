@@ -11,6 +11,7 @@ use EugeneErg\Graphs\ValueObjects\Harness\WirePiece;
 use EugeneErg\Graphs\ValueObjects\Orthogonal\PadSize;
 use EugeneErg\Graphs\ValueObjects\Point2D;
 use EugeneErg\Graphs\ValueObjects\ZeroSlice;
+use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Random\Engine\Mt19937;
 use Random\Randomizer;
@@ -134,6 +135,35 @@ final class HarnessPatchTest extends AbstractTestCase
         self::assertEqualsWithDelta($before->vertexes, $after->vertexes, 1e-6);
         self::assertEqualsWithDelta($before->trench, $after->trench, 1e-6);
         self::assertCount(count($before->hubs), $after->hubs);
+    }
+
+    /**
+     * Сколько бы раз ни правили, рисунок не растёт и не сжимается: тесное
+     * место сужает только свои трассы.
+     */
+    public function testEditsKeepTheScale(): void
+    {
+        $random = new Randomizer(new Mt19937(5));
+        [$connections, $places, $sizes] = self::getScheme($random, 14, 26);
+        $harness = self::factory()->harness();
+        $drawing = $harness->connectionsToDrawing($connections, new SliceAggregate(new ZeroSlice()), 1.0, insulated: true, places: $places, sizes: $sizes, scale: 1.0);
+
+        for ($step = 0; $step < 10; $step++) {
+            self::assertEqualsWithDelta(1.0, self::assertClean($drawing, $connections, $places, $sizes), 1e-9);
+            $vertex = $random->shuffleArray(array_keys($places))[0];
+            $places[$vertex] = self::findPlace($random, $vertex, $places, $sizes);
+            $still = array_key_first(array_diff_key($places, [$vertex => true]));
+            self::assertNotNull($still);
+            // Рисунок могли и подвинуть целиком.
+            [$dx, $dy] = [$drawing->vertexes[$still]->x - $places[$still]->x, $drawing->vertexes[$still]->y - $places[$still]->y];
+            $drawing = $harness->patch($drawing, $connections, [$vertex => new Point2D($places[$vertex]->x + $dx, $places[$vertex]->y + $dy)], 1.0, $sizes);
+        }
+    }
+
+    public function testScaleIsPositive(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        self::factory()->harness()->connectionsToDrawing([[1 => true], [0 => true]], new SliceAggregate(new ZeroSlice()), insulated: true, places: [new Point2D(), new Point2D(5)], scale: 0.0);
     }
 
     /**

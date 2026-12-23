@@ -44,6 +44,12 @@ final readonly class HubPlaceService
     /** Круг, давший меньше, — последний. */
     private const float ENOUGH = 3e-3;
 
+    /** Во сколько раз просвет может быть уже нужного рядом со сдвинутым. */
+    private const float STRICT = 1.05;
+
+    /** И в остальном рисунке. */
+    private const float LOOSE = 4.0;
+
     public function __construct(
         private MinimizerService $minimizer,
         private GeometryService $geometry,
@@ -240,29 +246,32 @@ final readonly class HubPlaceService
 
     /**
      * Трассы, которым тесно: до чужого узла или вершины ближе, чем нужно
-     * при этом масштабе.
+     * при этом масштабе. Рядом с новым и сдвинутым — строго. Остальное уже
+     * лежало так и раньше, и перекладывать стоит лишь то, что почти слиплось.
      *
      * @param list<Trunk> $trunks
      * @param array<int, Point2D> $points
+     * @param array<int, Point2D> $fresh новые и сдвинутые вершины
      *
      * @return array<string, true> «a-b»
      */
-    public function getCramped(array $trunks, array $points, Room $room, float $tolerance): array
+    public function getCramped(array $trunks, array $points, Room $room, array $fresh): array
     {
         [$radii, $halves] = $this->getNeeds($trunks, $points, $room);
         $boxes = $room->boxes;
+        $enough = static fn (int $vertex): float => isset($fresh[$vertex]) ? self::STRICT : self::LOOSE;
         $result = [];
         $bad = [];
 
         foreach (array_keys(array_diff_key($points, $room->places)) as $hub) {
             foreach ($points as $node => $point) {
-                if ($node !== $hub && $this->geometry->distance($point, $points[$hub]) * $tolerance < $radii[$hub] + $radii[$node]) {
+                if ($node !== $hub && $this->geometry->distance($point, $points[$hub]) * $enough($node) < $radii[$hub] + $radii[$node]) {
                     $bad[$hub] = true;
                 }
             }
 
-            foreach ($boxes as $box) {
-                if ($this->geometry->getBoxGap($points[$hub], $points[$hub], $box)[0] * $tolerance ** 2 < $radii[$hub] ** 2) {
+            foreach ($boxes as $vertex => $box) {
+                if ($this->geometry->getBoxGap($points[$hub], $points[$hub], $box)[0] * $enough($vertex) ** 2 < $radii[$hub] ** 2) {
                     $bad[$hub] = true;
                 }
             }
@@ -273,12 +282,12 @@ final readonly class HubPlaceService
 
             foreach ($isBad ? [] : $points as $node => $point) {
                 $isBad = $isBad || ($node !== $a && $node !== $b
-                    && $this->geometry->distanceToSegment($point, $points[$a], $points[$b]) * $tolerance < $radii[$node] + $halves[$number]);
+                    && $this->geometry->distanceToSegment($point, $points[$a], $points[$b]) * $enough($node) < $radii[$node] + $halves[$number]);
             }
 
             foreach ($isBad ? [] : $boxes as $vertex => $box) {
                 $isBad = $isBad || ($vertex !== $a && $vertex !== $b
-                    && ($this->isInside($points[$a], $points[$b], $box) || $this->geometry->getBoxGap($points[$a], $points[$b], $box)[0] * $tolerance ** 2 < $halves[$number] ** 2));
+                    && ($this->isInside($points[$a], $points[$b], $box) || $this->geometry->getBoxGap($points[$a], $points[$b], $box)[0] * $enough($vertex) ** 2 < $halves[$number] ** 2));
             }
 
             if ($isBad) {

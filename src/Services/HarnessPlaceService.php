@@ -29,9 +29,6 @@ final readonly class HarnessPlaceService
 {
     private const int ROUNDS = 6;
 
-    /** Во сколько раз теснее нужного трасса ещё терпит: рисунок мог быть округлён. */
-    private const float TOLERANCE = 1.05;
-
     public function __construct(
         private HarnessNetworkService $network,
         private HubPlaceService $hubs,
@@ -53,7 +50,7 @@ final readonly class HarnessPlaceService
         $boxes = $this->separate($boxes);
         $wires = $this->getWires($connections, $places);
         [$old, $hubs] = $before === null ? [[], []] : $this->getOld($before, $wires, $places);
-        [$whole, $broken] = $this->getSurvivors($old, $hubs, new Room($places, $boxes, [], $force));
+        [$whole, $broken] = $this->getSurvivors($old, $hubs, new Room($places, $boxes, [], $force), array_filter($places, fn (Point2D $place, int $vertex): bool => ! isset($before?->vertexes[$vertex]) || $this->isMoved($before->vertexes[$vertex], $place), ARRAY_FILTER_USE_BOTH));
         $parts = $whole;
 
         foreach ($broken as $wire => [$head, $tail]) {
@@ -270,14 +267,15 @@ final readonly class HarnessPlaceService
      *
      * @param array<string, non-empty-list<int>> $routes
      * @param array<int, Point2D> $hubs
+     * @param array<int, Point2D> $fresh новые и сдвинутые вершины
      *
      * @return array{array<string, non-empty-list<int>>, array<string, array{non-empty-list<int>, non-empty-list<int>}>}
      */
-    private function getSurvivors(array $routes, array $hubs, Room $room): array
+    private function getSurvivors(array $routes, array $hubs, Room $room, array $fresh): array
     {
         $points = $room->places + array_intersect_key($hubs, array_flip(array_merge(...array_values($routes))));
         $trunks = $this->hubs->getTrunks($routes);
-        $bad = $this->hubs->getCramped($trunks, $points, $room, self::TOLERANCE);
+        $bad = $this->hubs->getCramped($trunks, $points, $room, $fresh);
         $good = [];
 
         // Каркас обязан быть плоским, а рисунок мог прийти откуда угодно.
