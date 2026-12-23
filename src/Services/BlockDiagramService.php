@@ -41,6 +41,9 @@ final readonly class BlockDiagramService
     /** Просветы по очереди: следующий — только если в прежний не пройти. */
     private const array CLEARANCES = [1.0, 0.5, 0.25];
 
+    /** Ближе к углу блока линия с него не сходит. */
+    private const float CORNER = 0.5;
+
     /** Просвет, когда линии приходится лечь на чужую. */
     private const float SQUEEZE = 0.05;
 
@@ -211,8 +214,10 @@ final readonly class BlockDiagramService
             return;
         }
 
-        [$x, $y] = [($old[0] + $old[2]) / 2, ($old[1] + $old[3]) / 2];
-        $new = [$x - $size->width / 2, $y - $size->height / 2, $x + $size->width / 2, $y + $size->height / 2];
+        $exits = $this->getExits($sheet, $vertex, $edges);
+        [$left, $right] = $this->narrow($old[0], $old[2], $size->width, $exits[1]);
+        [$top, $bottom] = $this->narrow($old[1], $old[3], $size->height, $exits[0]);
+        $new = [$left, $top, $right, $bottom];
         $sheet->putPad($vertex, $new);
 
         foreach ($sheet->traces(0) as $edge => $points) {
@@ -237,6 +242,68 @@ final readonly class BlockDiagramService
                 $sheet->putTrace(0, $edge, $points);
             }
         }
+    }
+
+    /**
+     * Где линии сходят с блока: с боковых сторон — высоты, с остальных —
+     * места по ширине.
+     *
+     * @param array<string, array{int, int}> $edges
+     *
+     * @return array{list<float>, list<float>}
+     */
+    private function getExits(LayeredSheet $sheet, int $vertex, array $edges): array
+    {
+        $exits = [[], []];
+
+        foreach ($sheet->traces(0) as $edge => $points) {
+            foreach ([0, 1] as $end) {
+                if ($edges[$edge][$end] === $vertex) {
+                    $index = $end === 0 ? 0 : count($points) - 1;
+                    $axis = $points[$index][1] === $points[$end === 0 ? 1 : $index - 1][1] ? 0 : 1;
+                    $exits[$axis][] = $points[$index][1 - $axis];
+                }
+            }
+        }
+
+        return $exits;
+    }
+
+    /**
+     * Отрезок нужной длины внутри прежнего, в который попадает больше всего
+     * выходов; из равных — ближе к середине.
+     *
+     * @param list<float> $exits
+     *
+     * @return array{float, float}
+     */
+    private function narrow(float $low, float $high, float $size, array $exits): array
+    {
+        $middle = ($low + $high - $size) / 2;
+        $best = [$middle, $middle + $size];
+
+        if ($size >= $high - $low) {
+            return $best;
+        }
+
+        $most = -1;
+        $starts = [$middle];
+
+        // Край стоит чуть дальше крайнего выхода: с угла линии не сходят.
+        foreach ($exits as $exit) {
+            array_push($starts, $exit - self::CORNER, $exit + self::CORNER - $size);
+        }
+
+        foreach ($starts as $start) {
+            $start = max($low, min($high - $size, $start));
+            $count = count(array_filter($exits, static fn (float $exit): bool => $exit >= $start && $exit <= $start + $size));
+
+            if ($count > $most || ($count === $most && abs($start - $middle) < abs($best[0] - $middle))) {
+                [$most, $best] = [$count, [$start, $start + $size]];
+            }
+        }
+
+        return $best;
     }
 
     /**

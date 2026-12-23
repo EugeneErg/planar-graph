@@ -113,24 +113,29 @@ final readonly class HarnessTopologyService
     private function getBest(HarnessDraft $draft, Embedding $embedding, bool $anyway): ?HarnessDraft
     {
         $best = null;
-        $limit = $anyway ? INF : $draft->cost() - 1e-9;
+        // Равные выгоды отличаются последними знаками: из равных берётся первое.
+        $limit = $anyway ? INF : 0.0;
 
         foreach (array_keys($embedding->faces) as $face) {
             if (! $draft->canClose($face) && ($anyway || $draft->isOpen($face))) {
                 continue;
             }
 
-            $candidate = clone $draft;
-            $candidate->toggle($face);
+            $gain = $draft->getGain($face);
 
-            if ($candidate->isValid() && $candidate->cost() < $limit) {
-                $limit = $candidate->cost();
-                $best = $candidate;
+            if ($gain < $limit - 1e-9 && $draft->isValidAfter($gain)) {
+                [$limit, $best] = [$gain, $face];
             }
         }
 
-        $best?->settle();
+        if ($best === null) {
+            return null;
+        }
 
-        return $best;
+        $next = clone $draft;
+        $next->toggle($best);
+        $next->settle();
+
+        return $next;
     }
 }

@@ -68,6 +68,18 @@ final class HarnessDraft
 
     private float $cost = 0.0;
 
+    /** @var array<int, float> поле => насколько изменится цена, если его захлопнуть или открыть; что уже посчитано */
+    private array $gains = [];
+
+    /** Черновик только ради цены: запоминать в нём нечего. */
+    private bool $isTrial = false;
+
+    /** @var array<int, list<int>> поле => поля, чья выгода зависит от того, что в нём лежит */
+    private readonly array $readers;
+
+    /** @var array<int, array{float, float}> поле => от развилки до вершины и до середины стороны */
+    private array $lengths = [];
+
     private readonly Embedding $embedding;
 
     /** @var array<int, true> */
@@ -82,6 +94,8 @@ final class HarnessDraft
         foreach ($embedding->faces as $face => $walk) {
             $this->open[$face] = true;
             $count = count($walk);
+            $angle = M_PI / max(3, $count);
+            $this->lengths[$face] = [1 / (2 * sin($angle)), 1 / (2 * tan($angle))];
 
             foreach ($walk as $index => $vertex) {
                 $this->left[$vertex][$walk[($index + 1) % $count]] = $face;
@@ -100,6 +114,8 @@ final class HarnessDraft
 
             $this->lay($edge);
         }
+
+        $this->readers = $this->getReaders();
     }
 
     public function cost(): float
@@ -123,6 +139,11 @@ final class HarnessDraft
     public function isValid(): bool
     {
         return $this->cost < self::LOOP;
+    }
+
+    public function isValidAfter(float $gain): bool
+    {
+        return $this->cost + $gain < self::LOOP;
     }
 
     /**
@@ -153,11 +174,29 @@ final class HarnessDraft
     }
 
     /**
+     * Насколько изменится цена, если захлопнуть открытое поле или открыть
+     * захлопнутое. Считается один раз, пока рядом ничего не поменялось.
+     */
+    public function getGain(int $face): float
+    {
+        if (! isset($this->gains[$face])) {
+            $trial = clone $this;
+            $trial->isTrial = true;
+            $trial->toggle($face);
+            $this->gains[$face] = $trial->cost - $this->cost;
+        }
+
+        return $this->gains[$face];
+    }
+
+    /**
      * Захлопнуть открытое поле или открыть захлопнутое. Хвосты
      * переставляются только у вершин этого поля, остальные — в `settle`.
      */
     public function toggle(int $face): void
     {
+        $before = [$this->routes, $this->fans, $this->tails];
+
         if (isset($this->open[$face])) {
             unset($this->open[$face]);
         } else {
@@ -171,11 +210,88 @@ final class HarnessDraft
             }
         });
         $this->attach($vertexes);
+        $this->forget($before, [$face => true]);
     }
 
     public function settle(): void
     {
+        $before = [$this->routes, $this->fans, $this->tails];
         $this->attach(array_keys($this->fans));
+        $this->forget($before, []);
+    }
+
+    /**
+     * Забыть выгоды полей, рядом с которыми что-то поменялось: провод пошёл
+     * через другие поля или сменился веер вершины.
+     *
+     * @param array{array<string, non-empty-list<string>>, array<int, list<non-empty-list<int>>>, array<int, array<int, int>>} $before
+     * @param array<int, true> $changed поля, которые поменялись сами
+     */
+    private function forget(array $before, array $changed): void
+    {
+        if ($this->isTrial) {
+            return;
+        }
+
+        [$routes, $fans, $tails] = $before;
+
+        foreach ($this->routes as $edge => $route) {
+            foreach ($route === $routes[$edge] ? [] : [...$route, ...$routes[$edge]] as $node) {
+                if ($node[0] === 'h') {
+                    $changed[(int) substr($node, 2)] = true;
+                }
+            }
+        }
+
+        foreach ($this->fans as $vertex => $around) {
+            if ($around !== $fans[$vertex] || $this->tails[$vertex] !== $tails[$vertex]) {
+                $changed += array_fill_keys($this->left[$vertex] ?? [], true);
+            }
+        }
+
+        foreach (array_keys($changed) as $face) {
+            foreach ($this->readers[$face] ?? [] as $reader) {
+                unset($this->gains[$reader]);
+            }
+        }
+    }
+
+    /**
+     * Захлопывая поле, перекладывают провода его вершин. Их дороги лежат
+     * в полях вокруг вершин, через которые эти провода идут, — от того, что
+     * в этих полях, выгода и зависит.
+     *
+     * @return array<int, list<int>>
+     */
+    private function getReaders(): array
+    {
+        $areas = [];
+
+        foreach ($this->crossed->chains as $edge => $chain) {
+            $areas[$edge] = [];
+
+            foreach ($chain as $vertex) {
+                $areas[$edge] += array_fill_keys($this->left[$vertex] ?? [], true);
+            }
+        }
+
+        $result = [];
+
+        foreach ($this->embedding->faces as $face => $walk) {
+            $area = [];
+
+            foreach ($walk as $vertex) {
+                foreach ($this->edges[$vertex] ?? [] as $edge) {
+                    $area += $areas[$edge];
+                }
+            }
+
+            foreach (array_keys($area) as $other) {
+                $result[$other][] = $face;
+            }
+        }
+
+        return $result;
     }
 
     /**
@@ -188,6 +304,7 @@ final class HarnessDraft
     public function thin(): void
     {
         $links = [];
+        ksort($this->used);
 
         foreach (array_keys($this->used) as $segment) {
             [$a, $b] = explode('|', $segment);
@@ -475,7 +592,13 @@ final class HarnessDraft
 
             foreach ($vertexes as $vertex) {
                 foreach ($this->fans[$vertex] as $number => $fan) {
-                    foreach (array_keys($fan) as $place) {
+                    if (count($fan) < 2) {
+                        continue;
+                    }
+
+                    $edges = $this->getTied($vertex, $number);
+
+                    foreach ($edges === [] ? [] : array_keys($fan) as $place) {
                         $previous = $this->tails[$vertex][$number];
 
                         if ($place === $previous) {
@@ -483,12 +606,12 @@ final class HarnessDraft
                         }
 
                         $cost = $this->cost;
-                        $this->move($vertex, $number, $place);
+                        $this->move($edges, $vertex, $number, $place);
 
                         if ($this->cost < $cost - 1e-9) {
                             $better = true;
                         } else {
-                            $this->move($vertex, $number, $previous);
+                            $this->move($edges, $vertex, $number, $previous);
                         }
                     }
                 }
@@ -496,9 +619,33 @@ final class HarnessDraft
         } while ($better);
     }
 
-    private function move(int $vertex, int $fan, int $place): void
+    /**
+     * Провода, которые идут по хвосту. Остальным всё равно, куда он
+     * подключён: через пересечение провод чаще проходит по развилкам мимо
+     * его середины, и перекладывать его незачем.
+     *
+     * @return list<string>
+     */
+    private function getTied(int $vertex, int $fan): array
     {
-        $this->relay([$vertex], function () use ($vertex, $fan, $place): void {
+        $tail = $this->tail($vertex, $fan);
+        $result = [];
+
+        foreach ($this->edges[$vertex] ?? [] as $edge) {
+            if (in_array($tail, $this->routes[$edge], true)) {
+                $result[] = $edge;
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param list<string> $edges
+     */
+    private function move(array $edges, int $vertex, int $fan, int $place): void
+    {
+        $this->relayEdges($edges, function () use ($vertex, $fan, $place): void {
             $this->tails[$vertex][$fan] = $place;
         });
     }
@@ -517,13 +664,22 @@ final class HarnessDraft
             $edges += array_fill_keys($this->edges[$vertex] ?? [], true);
         }
 
-        foreach (array_keys($edges) as $edge) {
+        $this->relayEdges(array_keys($edges), $change);
+    }
+
+    /**
+     * @param list<string> $edges
+     * @param callable(): void $change
+     */
+    private function relayEdges(array $edges, callable $change): void
+    {
+        foreach ($edges as $edge) {
             $this->count($this->routes[$edge], -1);
         }
 
         $change();
 
-        foreach (array_keys($edges) as $edge) {
+        foreach ($edges as $edge) {
             $this->lay($edge);
         }
     }
@@ -604,9 +760,7 @@ final class HarnessDraft
             return $a[0] === 'v' && $b[0] === 'v' ? 1.0 : 0.0;
         }
 
-        $angle = M_PI / max(3, count($this->embedding->faces[(int) substr($b, 2)]));
-
-        return $a[0] === 's' ? 1 / (2 * sin($angle)) : 1 / (2 * tan($angle));
+        return $this->lengths[(int) substr($b, 2)][$a[0] === 's' ? 0 : 1];
     }
 
     /**

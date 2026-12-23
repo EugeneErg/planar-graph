@@ -34,6 +34,9 @@ final readonly class TutteWeightsRelaxation implements RelaxationInterface
     /** Во сколько раз вес ребра самое большее отходит от единицы: e^LIMIT. */
     private const float LIMIT = 6.0;
 
+    /** Места, где самое тесное — меньше этой доли (в квадрате), в мере не участвуют. */
+    private const float VISIBLE = 3e-3;
+
     /** Самый узкий просвет проводки в долях радиуса, при котором числам ещё можно верить. */
     private const float SMALLEST = 1e-6;
 
@@ -678,7 +681,8 @@ final readonly class TutteWeightsRelaxation implements RelaxationInterface
         $shares = [];
 
         foreach ($squares as $square) {
-            $sum += $shares[] = ($minimum / max($square, 1e-24)) ** $half;
+            // Просторное в такой степени не видно и на десятом знаке.
+            $sum += $shares[] = $square * self::VISIBLE > $minimum ? .0 : ($minimum / max($square, 1e-24)) ** $half;
         }
 
         $value = -log($minimum) / 2 + log($sum) / $this->power;
@@ -689,6 +693,10 @@ final readonly class TutteWeightsRelaxation implements RelaxationInterface
             $a = $vertexes[$i];
 
             for ($j = $i + 1; $j < $count; $j++, $number++) {
+                if ($shares[$number] === .0) {
+                    continue;
+                }
+
                 $b = $vertexes[$j];
                 $coefficient = -$shares[$number] / ($sum * max($squares[$number], 1e-24));
                 $gx = $coefficient * ($px[$a] - $px[$b]);
@@ -710,6 +718,12 @@ final readonly class TutteWeightsRelaxation implements RelaxationInterface
 
             foreach ($vertexes as $w) {
                 if ($w === $u || $w === $v) {
+                    continue;
+                }
+
+                if ($shares[$number] === .0) {
+                    $number++;
+
                     continue;
                 }
 
