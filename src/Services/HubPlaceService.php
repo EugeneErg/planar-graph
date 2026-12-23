@@ -88,8 +88,9 @@ final readonly class HubPlaceService
             // где они стали бы тесными. Запрещённое — ещё и то, до чего
             // не доехать, ничего не задев: считается от начала круга.
             $reach = $this->getReach($pairs, $points, $rest);
+            $meetings = $this->getMeetings($start, $moving, $still, $boxes, $reach);
             $moved = $this->minimizer->minimize(
-                function (array $values) use ($start, $nodes, $moving, $still, $boxes, $pairs, $rest, $force, $size, $reach): array {
+                function (array $values) use ($start, $nodes, $moving, $meetings, $boxes, $pairs, $rest, $force, $size, $reach): array {
                     $next = $start;
 
                     foreach ($nodes as $index => $node) {
@@ -100,7 +101,7 @@ final readonly class HubPlaceService
                         }
                     }
 
-                    if (! $this->isClear($start, $next, $moving, $still, $boxes)) {
+                    if (! $this->isClear($start, $next, $moving, $meetings, $boxes)) {
                         return [INF, null];
                     }
 
@@ -142,8 +143,14 @@ final readonly class HubPlaceService
         $trunks = $this->getTrunks($routes);
         $rest = $this->getRest($trunks, $points, $room, $this->getNeeds($trunks, $points, $room));
 
+        // Отказ в силе, пока у самих развилок ничего не поменялось: слияние
+        // вдали меняет их выгоду разве что в последних знаках. Когда больше
+        // сливать нечего, отказы проверяются ещё раз.
+        /** @var array<int, array<int, true>> $refused */
+        $refused = [];
+
         do {
-            $changed = false;
+            $changed = $isSkipped = false;
             $trunks = $this->getTrunks($routes);
             [$moving] = $this->divide($trunks, $free);
             $all = $this->getPairs($trunks, $points, $room, $this->getNeeds($trunks, $points, $room), $rest);
@@ -152,6 +159,12 @@ final readonly class HubPlaceService
                 <=> $this->geometry->distance($points[$y[0]], $points[$y[1]]));
 
             foreach ($lines as [$a, $b]) {
+                if (isset($refused[$a][$b])) {
+                    $isSkipped = true;
+
+                    continue;
+                }
+
                 $nextRoutes = $routes;
                 $near = [$a => true, $b => true];
 
@@ -199,12 +212,26 @@ final readonly class HubPlaceService
                     $shifted = [$a => $almost($points[$a]), $b => $almost($points[$b])] + $points;
                     [$shaken, $rested] = $this->divide($trunks, [$a => true, $b => true]);
 
-                    if ($this->isClear($points, $shifted, $shaken, $rested, $boxes)) {
+                    $length = $this->geometry->distance($points[$a], $points[$b]);
+
+                    if ($this->isClear($points, $shifted, $shaken, $this->getMeetings($points, $shaken, $rested, $boxes, $length), $boxes)) {
                         [$routes, $points, $changed] = [$nextRoutes, $nextPoints, true];
+
+                        foreach ($trunks as [$from, $to]) {
+                            if (isset($near[$from]) || isset($near[$to])) {
+                                unset($refused[$from][$to]);
+                            }
+                        }
 
                         break 2;
                     }
                 }
+
+                $refused[$a][$b] = true;
+            }
+
+            if (! $changed && $isSkipped) {
+                [$refused, $changed] = [[], true];
             }
         } while ($changed);
 
@@ -303,51 +330,97 @@ final readonly class HubPlaceService
     }
 
     /**
+     * Кто с кем может встретиться, если ни одна развилка не уедет дальше
+     * `$reach`: остальных по дороге проверять незачем.
+     *
+     * @param array<int, Point2D> $points
+     * @param list<Trunk> $moving
+     * @param list<Trunk> $still
+     * @param array<int, Box> $boxes
+     *
+     * @return list<array{list<array{int, int}>, list<Box>}> для каждой подвижной трассы — чужие трассы и прямоугольники
+     */
+    private function getMeetings(array $points, array $moving, array $still, array $boxes, float $reach): array
+    {
+        $areas = [];
+
+        foreach ([[$moving, $reach], [$still, 0.0]] as [$trunks, $by]) {
+            foreach ($trunks as [$a, $b]) {
+                [$p, $q] = [$points[$a], $points[$b]];
+                $areas[] = [$a, $b, min($p->x, $q->x) - $by, min($p->y, $q->y) - $by, max($p->x, $q->x) + $by, max($p->y, $q->y) + $by];
+            }
+        }
+
+        $result = [];
+        $count = count($areas);
+
+        foreach ($moving as $number => [$a, $b]) {
+            [, , $left, $top, $right, $bottom] = $areas[$number];
+            $lines = $walls = [];
+
+            for ($index = $number + 1; $index < $count; $index++) {
+                [$c, $d, $x0, $y0, $x1, $y1] = $areas[$index];
+
+                if ($left <= $x1 && $x0 <= $right && $top <= $y1 && $y0 <= $bottom && $a !== $c && $a !== $d && $b !== $c && $b !== $d) {
+                    $lines[] = [$c, $d];
+                }
+            }
+
+            foreach ($boxes as $vertex => $box) {
+                if ($vertex !== $a && $vertex !== $b && $left <= $box[2] && $box[0] <= $right && $top <= $box[3] && $box[1] <= $bottom) {
+                    $walls[] = $box;
+                }
+            }
+
+            $result[] = [$lines, $walls];
+        }
+
+        return $result;
+    }
+
+    /**
      * Не заденут ли подвижные трассы по дороге другие трассы и чужие вершины.
      *
      * @param array<int, Point2D> $from
      * @param array<int, Point2D> $to
      * @param list<Trunk> $moving
-     * @param list<Trunk> $still
+     * @param list<array{list<array{int, int}>, list<Box>}> $meetings
      * @param array<int, Box> $boxes
      */
-    private function isClear(array $from, array $to, array $moving, array $still, array $boxes): bool
+    private function isClear(array $from, array $to, array $moving, array $meetings, array $boxes): bool
     {
-        $swept = [];
-
-        foreach ($moving as [$a, $b]) {
+        foreach ($moving as $number => [$a, $b]) {
             // Развилке не место и под своей вершиной.
-            foreach ($boxes as $vertex => [$x0, $y0, $x1, $y1]) {
-                foreach ([$a, $b] as $end) {
-                    if ($vertex !== $end && $to[$end]->x > $x0 && $to[$end]->x < $x1 && $to[$end]->y > $y0 && $to[$end]->y < $y1) {
-                        return false;
-                    }
+            foreach ([[$a, $b], [$b, $a]] as [$end, $other]) {
+                $box = $boxes[$other] ?? null;
+
+                if ($box !== null && $to[$end]->x > $box[0] && $to[$end]->x < $box[2] && $to[$end]->y > $box[1] && $to[$end]->y < $box[3]) {
+                    return false;
                 }
             }
 
             [$p, $q, $r, $s] = [$from[$a], $to[$a], $from[$b], $to[$b]];
             [$left, $top, $right, $bottom] = [min($p->x, $q->x, $r->x, $s->x), min($p->y, $q->y, $r->y, $s->y), max($p->x, $q->x, $r->x, $s->x), max($p->y, $q->y, $r->y, $s->y)];
 
-            foreach ($swept as [$c, $d, $x0, $y0, $x1, $y1]) {
-                if ($left <= $x1 && $x0 <= $right && $top <= $y1 && $y0 <= $bottom && $a !== $c && $a !== $d && $b !== $c && $b !== $d
-                    && $this->geometry->segmentsIntersectDuringMotion($p, $q, $r, $s, $from[$c], $to[$c], $from[$d], $to[$d])) {
+            foreach ($meetings[$number][0] as [$c, $d]) {
+                [$t, $u, $v, $w] = [$from[$c], $to[$c], $from[$d], $to[$d]];
+
+                if ($left <= max($t->x, $u->x, $v->x, $w->x) && min($t->x, $u->x, $v->x, $w->x) <= $right
+                    && $top <= max($t->y, $u->y, $v->y, $w->y) && min($t->y, $u->y, $v->y, $w->y) <= $bottom
+                    && $this->geometry->segmentsIntersectDuringMotion($p, $q, $r, $s, $t, $u, $v, $w)) {
                     return false;
                 }
             }
 
-            foreach ($still as [$c, $d]) {
-                [$t, $u] = [$from[$c], $from[$d]];
-
-                if ($left <= max($t->x, $u->x) && min($t->x, $u->x) <= $right && $top <= max($t->y, $u->y) && min($t->y, $u->y) <= $bottom
-                    && $a !== $c && $a !== $d && $b !== $c && $b !== $d
-                    && $this->geometry->segmentsIntersectDuringMotion($p, $q, $r, $s, $t, $t, $u, $u)) {
-                    return false;
-                }
-            }
-
-            foreach ($boxes as $vertex => [$x0, $y0, $x1, $y1]) {
-                if ($vertex === $a || $vertex === $b || $left > $x1 || $x0 > $right || $top > $y1 || $y0 > $bottom) {
+            foreach ($meetings[$number][1] as [$x0, $y0, $x1, $y1]) {
+                if ($left > $x1 || $x0 > $right || $top > $y1 || $y0 > $bottom) {
                     continue;
+                }
+
+                foreach ([$q, $s] as $end) {
+                    if ($end->x > $x0 && $end->x < $x1 && $end->y > $y0 && $end->y < $y1) {
+                        return false;
+                    }
                 }
 
                 // Пройти сквозь прямоугольник, не задев его диагоналей, нельзя.
@@ -357,8 +430,6 @@ final readonly class HubPlaceService
                     }
                 }
             }
-
-            $swept[] = [$a, $b, $left, $top, $right, $bottom];
         }
 
         return true;

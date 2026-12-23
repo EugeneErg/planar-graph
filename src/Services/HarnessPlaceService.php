@@ -126,21 +126,32 @@ final readonly class HarnessPlaceService
         $still = array_filter($kept, static fn (int $hub): bool => isset($around[$hub], $was[$hub])
             && array_diff_key($around[$hub], $was[$hub]) === [] && array_diff_key($was[$hub], $around[$hub]) === [], ARRAY_FILTER_USE_KEY);
 
-        $isStill = static fn (int $node): bool => isset($room->places[$node]) || isset($still[$node]);
-        $isFixed = static fn (int $a, int $b): bool => $isStill($a) && $isStill($b) && isset($was[$a][$b]);
+        $active = null;
 
         for ($round = 0; $round < self::ROUNDS; $round++) {
-            $before = $routes;
-            $room = $room->withFree(array_fill_keys(array_keys(array_diff_key($points, $room->places, $still)), true));
+            [$before, $around] = [$routes, $this->getAround($routes)];
+            $free = array_diff_key($points, $room->places, $still);
+            $room = $room->withFree(array_fill_keys(array_keys($active === null ? $free : array_intersect_key($free, $active)), true));
             [$routes, $points] = $round === 0 ? [$routes, $points] : $this->straighten($routes, $points, $room);
             $points = $this->hubs->move($routes, $points, $room);
             [$routes, $points] = $this->hubs->contract($routes, $points, $room);
             // Развилки переехали, длины другие: какая-то трасса могла
             // стать лишней.
-            $routes = $this->thin($routes, $points, $room, $still === []);
+            $routes = $this->thin($routes, $points, $room, $still === [] && $round === 0);
 
             if ($routes === $before) {
                 break;
+            }
+
+            // Дальше двигаются только развилки, у которых сменились соседи,
+            // и сами эти соседи: остальные уже на местах.
+            $now = $this->getAround($routes);
+            $active = [];
+
+            foreach ($now as $node => $others) {
+                if (array_diff_key($others, $around[$node] ?? []) !== [] || array_diff_key($around[$node] ?? [], $others) !== []) {
+                    $active += [$node => true] + $others;
+                }
             }
         }
 
