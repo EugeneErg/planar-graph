@@ -65,6 +65,8 @@ final readonly class HarnessLayoutService
      *     вместе с `$insulated`
      * @param array<int, PadSize> $sizes размеры вершин в тех же единицах, что и места: чужие провода
      *     их обходят. Вершина без размера — точка. Без мест не действует
+     * @param float|null $scale во сколько раз растянуть места. Где тесно, провода лягут плотнее, но только там.
+     *     null — сколько понадобится, чтобы везде лежали одинаково. Без мест не действует
      *
      * @throws IncompatibleConstraintException
      * @throws NotPlanarGraphException
@@ -80,6 +82,7 @@ final readonly class HarnessLayoutService
         bool $insulated = false,
         ?array $places = null,
         array $sizes = [],
+        ?float $scale = null,
     ): HarnessDrawing {
         if (! ($force >= 0 && $force <= 1)) {
             throw new InvalidArgumentException(sprintf('Сила стягивания — от 0 до 1, а не %s.', $force));
@@ -90,7 +93,11 @@ final readonly class HarnessLayoutService
                 throw new InvalidArgumentException('Места вершин задаются только проводам в изоляции (insulated: true) и без внешнего поля.');
             }
 
-            return $this->drawAt($connections, $places, $force, $sizes);
+            if ($scale !== null && ! ($scale > 0 && $scale < INF)) {
+                throw new InvalidArgumentException('Растяжка — положительное число.');
+            }
+
+            return $this->drawAt($connections, $places, $force, $sizes, scale: $scale);
         }
 
         $drawings = [];
@@ -135,8 +142,9 @@ final readonly class HarnessLayoutService
     }
 
     /**
-     * Поправить готовый рисунок: незадетое остаётся на месте. Провода
-     * в изоляции, как и при заданных местах.
+     * Поправить готовый рисунок: незадетое остаётся на месте и того же
+     * размера, а где стало тесно, провода лягут плотнее. Провода в изоляции,
+     * как и при заданных местах.
      *
      * @param HarnessDrawing $before хватит `vertexes`, `hubs` и `routes`
      * @param array<int, array<int, true>> $connections новый граф; чего в нём нет, то из рисунка уходит
@@ -145,7 +153,7 @@ final readonly class HarnessLayoutService
      */
     public function patch(HarnessDrawing $before, array $connections, array $places, float $force = 0.8, array $sizes = []): HarnessDrawing
     {
-        return $this->drawAt($connections, $places + array_intersect_key($before->vertexes, $connections), $force, $sizes, $before);
+        return $this->drawAt($connections, $places + array_intersect_key($before->vertexes, $connections), $force, $sizes, $before, 1.0);
     }
 
     /**
@@ -155,7 +163,7 @@ final readonly class HarnessLayoutService
      * @param array<int, Point2D> $places
      * @param array<int, PadSize> $sizes
      */
-    private function drawAt(array $connections, array $places, float $force, array $sizes, ?HarnessDrawing $before = null): HarnessDrawing
+    private function drawAt(array $connections, array $places, float $force, array $sizes, ?HarnessDrawing $before = null, ?float $scale = null): HarnessDrawing
     {
         if (array_diff_key($connections, $places) !== [] || array_diff_key($places, $connections) !== []) {
             throw new InvalidArgumentException('Места нужны всем вершинам графа и только им.');
@@ -176,7 +184,7 @@ final readonly class HarnessLayoutService
 
         [$harness, $points, $boxes] = $this->place->create($connections, $places, $force, $boxes, $before);
 
-        return $this->join([$this->geometry->draw($harness, $points, $boxes, true)]);
+        return $this->join([$this->geometry->draw($harness, $points, $boxes, true, $scale)]);
     }
 
     private function drawComponent(Crossed $crossed, float $force): HarnessDrawing
