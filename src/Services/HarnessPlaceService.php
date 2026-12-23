@@ -6,48 +6,161 @@ namespace EugeneErg\Graphs\Services;
 
 use EugeneErg\Graphs\Aggregates\WireNet;
 use EugeneErg\Graphs\ValueObjects\Harness\Harness;
+use EugeneErg\Graphs\ValueObjects\Harness\HarnessDrawing;
+use EugeneErg\Graphs\ValueObjects\Harness\Room;
 use EugeneErg\Graphs\ValueObjects\Point2D;
 
 /**
  * Каркас жгута между вершинами, которые уже стоят.
  *
- * Плоскость между вершинами режется на треугольники (Делоне), и трасса может
- * идти от треугольника к соседнему через их общую сторону: так она обходит
- * чужие вершины, где бы те ни стояли. Провода прокладываются по этой сети
- * (`WireNet`), лишние трассы убираются, а развилки потом сдвигаются туда,
- * где трассы короче, — не задевая ничего по дороге. Вершины не двигаются.
+ * Провода прокладываются по сети возможных трасс (`HarnessNetworkService`,
+ * `WireNet`), лишние трассы убираются, а развилки потом сдвигаются туда,
+ * где трассы короче (`HubPlaceService`). Вершины не двигаются.
+ *
+ * Правка идёт тем же путём, только сеть уже не пуста: прежние трассы, до
+ * которых правке нет дела, лежат где лежали, а перекладываются провода,
+ * чью дорогу она задела, — и лишь от последней целой развилки до следующей.
  *
  * Провода пересекаются, но только в развилках.
+ *
+ * @phpstan-import-type Box from GeometryService
  */
 final readonly class HarnessPlaceService
 {
-    /** Насколько рамка вокруг вершин шире их самих. */
-    private const float MARGIN = 0.35;
-
-    /** Степень гладкого минимума просветов, как в `TutteWeightsRelaxation`. */
-    private const float POWER = 8.0;
-
     private const int ROUNDS = 6;
 
+    /** Во сколько раз теснее нужного трасса ещё терпит: рисунок мог быть округлён. */
+    private const float TOLERANCE = 1.05;
+
     public function __construct(
-        private TriangulationService $triangulation,
-        private MinimizerService $minimizer,
-        private MotionService $motion,
+        private HarnessNetworkService $network,
+        private HubPlaceService $hubs,
         private GeometryService $geometry,
-        private HarnessGeometryService $harness,
     ) {
     }
 
     /**
      * @param array<int, array<int, true>> $connections
      * @param array<int, Point2D> $places
+     * @param array<int, Box> $boxes прямоугольники вершин: лево, верх, право, низ
+     * @param HarnessDrawing|null $before прежний рисунок в тех же единицах
      *
-     * @return array{Harness, array<int, Point2D>} каркас и места его узлов
+     * @return array{Harness, array<int, Point2D>, array<int, Box>} каркас, места его узлов и прямоугольники,
+     *     которые провода обошли: налезавшие друг на друга сжаты
      */
-    public function create(array $connections, array $places, float $force): array
+    public function create(array $connections, array $places, float $force, array $boxes = [], ?HarnessDrawing $before = null): array
     {
-        [$links, $points] = $this->getNetwork($places);
+        $boxes = $this->separate($boxes);
+        $wires = $this->getWires($connections, $places);
+        [$old, $hubs] = $before === null ? [[], []] : $this->getOld($before, $wires, $places);
+        [$whole, $broken] = $this->getSurvivors($old, $hubs, new Room($places, $boxes, [], $force));
+        $parts = $whole;
+
+        foreach ($broken as $wire => [$head, $tail]) {
+            [$parts[$wire.'<'], $parts[$wire.'>']] = [$head, $tail];
+        }
+
+        $trunks = array_map(static fn (array $trunk): array => [$trunk[0], $trunk[1]], $this->hubs->getTrunks($parts));
+        $kept = array_intersect_key($hubs, array_flip(array_merge(...array_values($parts))));
+        [$links, $points, $ways] = $this->network->create($places, $boxes, $kept, $trunks);
         $net = new WireNet($links, array_fill_keys(array_keys($places), true), $force);
+        $changed = array_diff_key($wires, $whole);
+        $others = array_fill_keys(array_keys($changed), true);
+        $isWhole = $kept === [] && $whole === [];
+
+        foreach ($whole as $wire => $route) {
+            $net->put($wire, $this->follow($route, $ways));
+        }
+
+        foreach ($broken as $wire => [$head, $tail]) {
+            $net->put($wire.'<', $this->follow($head, $ways));
+            $net->put($wire.'>', $this->follow($tail, $ways));
+        }
+
+        foreach ($changed as $wire => [$a, $b]) {
+            if (! isset($broken[$wire])) {
+                $net->lay($wire, $a, $b);
+
+                continue;
+            }
+
+            [$head, $tail] = $broken[$wire];
+            $net->lay($wire, $head[count($head) - 1], $tail[0]);
+            /** @var array<string, non-empty-list<int>> $routes */
+            $routes = $net->routes();
+            array_map($net->take(...), [$wire, $wire.'<', $wire.'>']);
+            $net->put($wire, $this->hubs->cutLoops([...$routes[$wire.'<'], ...array_slice($routes[$wire], 1), ...array_slice($routes[$wire.'>'], 1)]));
+        }
+
+        $net->reroute($isWhole ? null : $others);
+        /** @var array<string, non-empty-list<int>> $routes */
+        $routes = $net->routes();
+        $net->thin($isWhole ? null : array_diff_key(
+            array_fill_keys(array_merge(...array_values(array_intersect_key($routes, $changed))), true),
+            $places,
+            $kept,
+            array_flip(array_merge(...array_values($ways))),
+        ));
+        /** @var array<string, non-empty-list<int>> $routes */
+        $routes = $net->routes();
+
+        return [...$this->settle($routes, $points, $kept, $old, new Room($places, $boxes, [], $force)), $boxes];
+    }
+
+    /**
+     * Развести развилки по местам.
+     *
+     * @param array<string, non-empty-list<int>> $routes
+     * @param array<int, Point2D> $points
+     * @param array<int, Point2D> $kept развилки прежнего каркаса
+     * @param array<string, non-empty-list<int>> $old
+     *
+     * @return array{Harness, array<int, Point2D>}
+     */
+    private function settle(array $routes, array $points, array $kept, array $old, Room $room): array
+    {
+        [$routes, $points] = $this->straighten($routes, $points, $room->withFree(array_fill_keys(array_keys(array_diff_key($points, $room->places)), true)));
+        // Прежняя развилка трогается с места, только если к ней пришло
+        // новое или от неё ушло прежнее.
+        [$around, $was] = [$this->getAround($routes), $this->getAround($old)];
+        $still = array_filter($kept, static fn (int $hub): bool => isset($around[$hub], $was[$hub])
+            && array_diff_key($around[$hub], $was[$hub]) === [] && array_diff_key($was[$hub], $around[$hub]) === [], ARRAY_FILTER_USE_KEY);
+
+        $isStill = static fn (int $node): bool => isset($room->places[$node]) || isset($still[$node]);
+        $isFixed = static fn (int $a, int $b): bool => $isStill($a) && $isStill($b) && isset($was[$a][$b]);
+
+        for ($round = 0; $round < self::ROUNDS; $round++) {
+            $before = $routes;
+            $room = $room->withFree(array_fill_keys(array_keys(array_diff_key($points, $room->places, $still)), true));
+            [$routes, $points] = $round === 0 ? [$routes, $points] : $this->straighten($routes, $points, $room);
+            $points = $this->hubs->move($routes, $points, $room);
+            [$routes, $points] = $this->hubs->contract($routes, $points, $room);
+            // Развилки переехали, длины другие: какая-то трасса могла
+            // стать лишней.
+            $routes = $this->thin($routes, $points, $room, $still === []);
+
+            if ($routes === $before) {
+                break;
+            }
+        }
+
+        [$routes, $points] = $this->renumber($routes, array_intersect_key($points, $room->places + $this->getAround($routes)), $room->places);
+        ksort($routes);
+
+        return [$this->toHarness($routes, $points, $room->places), $points];
+    }
+
+    /**
+     * Провода с концами, длинные первыми: они и станут стволами, а короткие
+     * к ним примкнут.
+     *
+     * @param array<int, array<int, true>> $connections
+     * @param array<int, Point2D> $places
+     *
+     * @return array<string, array{int, int, float}>
+     */
+    private function getWires(array $connections, array $places): array
+    {
         $wires = [];
 
         foreach ($connections as $a => $others) {
@@ -58,161 +171,239 @@ final readonly class HarnessPlaceService
             }
         }
 
-        // Длинные первыми: они и станут стволами, а короткие к ним примкнут.
         uasort($wires, static fn (array $x, array $y): int => $y[2] <=> $x[2]);
 
-        foreach ($wires as $wire => [$a, $b]) {
-            $net->lay($wire, $a, $b);
-        }
-
-        $net->reroute();
-        $net->thin();
-        /** @var array<string, non-empty-list<int>> $routes */
-        $routes = $net->routes();
-
-        for ($round = 0; $round < self::ROUNDS; $round++) {
-            $before = $routes;
-            [$routes, $points] = $this->straighten($routes, $points, $places);
-            $points = $this->move($routes, $points, $places, $force);
-            [$routes, $points] = $this->contract($routes, $points, $places, $force);
-            // Развилки переехали, длины другие: какая-то трасса могла
-            // стать лишней.
-            $routes = $this->thin($routes, $points, $places, $force);
-
-            if ($routes === $before) {
-                break;
-            }
-        }
-
-        ksort($routes);
-
-        return [$this->toHarness($routes, $points, $places), $points];
+        return $wires;
     }
 
     /**
-     * Сеть возможных трасс: середины треугольников, связанные через
-     * середины общих сторон, и вершины, связанные с серединами своих
-     * треугольников.
+     * Налезающие друг на друга прямоугольники сжимаются, пока между ними
+     * не пройдёт провод: иначе сети между ними нет.
      *
-     * @param array<int, Point2D> $places
+     * @param array<int, Box> $boxes
      *
-     * @return array{array<int, array<int, float>>, array<int, Point2D>}
+     * @return array<int, Box>
      */
-    private function getNetwork(array $places): array
+    private function separate(array $boxes): array
     {
-        $xs = array_map(static fn (Point2D $place): float => $place->x, array_values($places)) ?: [0.0];
-        $ys = array_map(static fn (Point2D $place): float => $place->y, array_values($places)) ?: [0.0];
-        $margin = self::MARGIN * max(max($xs) - min($xs), max($ys) - min($ys), 1e-9);
-        [$x0, $y0, $x1, $y1] = [min($xs) - $margin, min($ys) - $margin, max($xs) + $margin, max($ys) + $margin];
-        $next = max([0, ...array_keys($places)]) + 1;
-        $corners = [$next, $next + 1, $next + 2, $next + 3];
-        $all = $places + array_combine($corners, [new Point2D($x0, $y0), new Point2D($x1, $y0), new Point2D($x1, $y1), new Point2D($x0, $y1)]);
-        $next += 4;
-        $points = $places;
-        $links = [];
-        $sides = [];
-        $link = function (int $a, int $b) use (&$links, &$points): void {
-            $links[$a][$b] = $links[$b][$a] = $this->geometry->distance($points[$a], $points[$b]);
-        };
+        $across = $along = array_fill_keys(array_keys($boxes), 1.0);
 
-        foreach ($this->triangulation->triangulate($all, $corners) as $triangle) {
-            $hub = $next++;
-            $points[$hub] = $this->geometry->averagePoint(array_map(static fn (int $vertex): Point2D => $all[$vertex], $triangle));
-
-            foreach ($triangle as $index => $a) {
-                $b = $triangle[($index + 1) % 3];
-
-                if (isset($places[$a])) {
-                    $link($a, $hub);
+        foreach ($boxes as $a => [$left, $top, $right, $bottom]) {
+            foreach ($boxes as $b => [$x0, $y0, $x1, $y1]) {
+                if ($a >= $b || $left >= $x1 || $x0 >= $right || $top >= $y1 || $y0 >= $bottom) {
+                    continue;
                 }
 
-                $side = min($a, $b).'-'.max($a, $b);
+                $x = abs($left + $right - $x0 - $x1) / ($right - $left + $x1 - $x0);
+                $y = abs($top + $bottom - $y0 - $y1) / ($bottom - $top + $y1 - $y0);
 
-                if (! isset($sides[$side])) {
-                    $sides[$side] = $next++;
-                    $points[$sides[$side]] = $this->geometry->averagePoint([$all[$a], $all[$b]]);
-
-                    // По самой стороне провод идёт прямо.
-                    if (isset($places[$a], $places[$b])) {
-                        $link($a, $sides[$side]);
-                        $link($b, $sides[$side]);
-                    }
+                if ($x > $y) {
+                    [$across[$a], $across[$b]] = [min($across[$a], 0.8 * $x), min($across[$b], 0.8 * $x)];
+                } else {
+                    [$along[$a], $along[$b]] = [min($along[$a], 0.8 * $y), min($along[$b], 0.8 * $y)];
                 }
-
-                $link($hub, $sides[$side]);
             }
         }
 
-        return [$links, $points];
+        foreach ($boxes as $vertex => [$left, $top, $right, $bottom]) {
+            [$x, $y] = [($left + $right) / 2, ($top + $bottom) / 2];
+            [$width, $height] = [($right - $left) / 2 * $across[$vertex], ($bottom - $top) / 2 * $along[$vertex]];
+            $boxes[$vertex] = [$x - $width, $y - $height, $x + $width, $y + $height];
+        }
+
+        return $boxes;
+    }
+
+    /**
+     * Прежние дороги проводов, которые ещё есть и чьи концы не сдвинулись.
+     *
+     * @param array<string, array{int, int, float}> $wires
+     * @param array<int, Point2D> $places
+     *
+     * @return array{array<string, non-empty-list<int>>, array<int, Point2D>} дороги и развилки под новыми номерами
+     */
+    private function getOld(HarnessDrawing $before, array $wires, array $places): array
+    {
+        $next = max([0, ...array_keys($places)]) + 1;
+        $numbers = $hubs = $routes = [];
+
+        foreach ($before->hubs as $hub => $point) {
+            $numbers[$hub] = $next;
+            $hubs[$next++] = $point;
+        }
+
+        foreach (array_intersect_key($before->routes, $wires) as $wire => $route) {
+            [$a, $b] = $wires[$wire];
+            $inside = array_slice($route, 1, -1);
+
+            if (count($route) < 2 || $route[0] !== $a || $route[count($route) - 1] !== $b
+                || array_diff_key(array_flip($inside), $numbers) !== [] || count(array_unique($route)) < count($route)
+                || ! isset($before->vertexes[$a], $before->vertexes[$b])
+                || $this->isMoved($before->vertexes[$a], $places[$a]) || $this->isMoved($before->vertexes[$b], $places[$b])) {
+                continue;
+            }
+
+            $routes[$wire] = [$a, ...array_map(static fn (int $hub): int => $numbers[$hub], $inside), $b];
+        }
+
+        return [$routes, $hubs];
+    }
+
+    private function isMoved(Point2D $from, Point2D $to): bool
+    {
+        return $from->x !== $to->x || $from->y !== $to->y;
+    }
+
+    /**
+     * Что от прежних дорог осталось: целые и начала с концами остальных.
+     *
+     * @param array<string, non-empty-list<int>> $routes
+     * @param array<int, Point2D> $hubs
+     *
+     * @return array{array<string, non-empty-list<int>>, array<string, array{non-empty-list<int>, non-empty-list<int>}>}
+     */
+    private function getSurvivors(array $routes, array $hubs, Room $room): array
+    {
+        $points = $room->places + array_intersect_key($hubs, array_flip(array_merge(...array_values($routes))));
+        $trunks = $this->hubs->getTrunks($routes);
+        $bad = $this->hubs->getCramped($trunks, $points, $room, self::TOLERANCE);
+        $good = [];
+
+        // Каркас обязан быть плоским, а рисунок мог прийти откуда угодно.
+        foreach ($trunks as [$a, $b]) {
+            foreach (isset($bad[$a.'-'.$b]) ? [] : $good as [$c, $d]) {
+                if ($a !== $c && $a !== $d && $b !== $c && $b !== $d && $this->geometry->segmentsIntersect($points[$a], $points[$b], $points[$c], $points[$d])) {
+                    $bad[$a.'-'.$b] = true;
+
+                    break;
+                }
+            }
+
+            if (! isset($bad[$a.'-'.$b])) {
+                $good[] = [$a, $b];
+            }
+        }
+
+        $whole = $broken = [];
+
+        foreach ($routes as $wire => $route) {
+            $holes = [];
+
+            for ($i = 1; $i < count($route); $i++) {
+                if (isset($bad[min($route[$i - 1], $route[$i]).'-'.max($route[$i - 1], $route[$i])])) {
+                    $holes[] = $i;
+                }
+            }
+
+            if ($holes === []) {
+                $whole[$wire] = $route;
+            } else {
+                $broken[$wire] = [
+                    [$route[0], ...array_slice($route, 1, $holes[0] - 1)],
+                    [...array_slice($route, $holes[count($holes) - 1], -1), $route[count($route) - 1]],
+                ];
+            }
+        }
+
+        return [$whole, $broken];
+    }
+
+    /**
+     * Та же дорога по сети: трасса в ней разбита на куски.
+     *
+     * @param non-empty-list<int> $route
+     * @param array<string, list<int>> $ways
+     *
+     * @return non-empty-list<int>
+     */
+    private function follow(array $route, array $ways): array
+    {
+        $result = [$route[0]];
+
+        for ($i = 1; $i < count($route); $i++) {
+            [$a, $b] = [$route[$i - 1], $route[$i]];
+            array_push($result, ...($a < $b ? $ways[$a.'-'.$b] : array_reverse($ways[$b.'-'.$a])), ...[$b]);
+        }
+
+        return $result;
     }
 
     /**
      * Узел на два конца — просто изгиб. Он убирается, если в треугольнике,
      * который он срезает, ничего не стоит: тогда новая прямая ничего
-     * не заденет.
+     * не заденет. А когда развилки уже на местах — ещё и если прямой
+     * не будет теснее, чем в самом тесном месте рисунка.
      *
      * @param array<string, non-empty-list<int>> $routes
      * @param array<int, Point2D> $points
-     * @param array<int, Point2D> $places
+     * @param array{float, array<int, float>, array<string, float>}|null $limits теснота, радиусы узлов и полуширины трасс
      *
      * @return array{array<string, non-empty-list<int>>, array<int, Point2D>}
      */
-    private function straighten(array $routes, array $points, array $places): array
+    private function straighten(array $routes, array $points, Room $room, ?array $limits = null): array
     {
+        $around = $this->getAround($routes);
+        $points = array_intersect_key($points, $room->places + $around);
+        $removed = [];
+
         do {
             $changed = false;
-            $around = $this->getAround($routes);
-            $points = array_intersect_key($points, $places + $around);
 
-            foreach ($around as $node => $others) {
-                if (isset($places[$node]) || count($others) !== 2) {
+            foreach (array_intersect_key($around, $room->free) as $node => $_) {
+                if (count($around[$node]) !== 2) {
                     continue;
                 }
 
-                [$a, $b] = array_keys($others);
+                [$a, $b] = array_keys($around[$node]);
 
-                if (isset($around[$a][$b]) || ! $this->isEmpty($points, $a, $node, $b)) {
+                if (isset($around[$a][$b]) || ! $this->isEmpty($points, $room->boxes, $a, $node, $b)) {
                     continue;
                 }
 
-                $routes = array_map(
-                    static fn (array $route): array => array_values(array_filter($route, static fn (int $other): bool => $other !== $node)) ?: $route,
-                    $routes,
-                );
-                $changed = true;
-
-                break;
+                unset($around[$node], $around[$a][$node], $around[$b][$node], $points[$node]);
+                $around[$a][$b] = $around[$b][$a] = $removed[$node] = $changed = true;
             }
         } while ($changed);
 
-        return [$routes, $points];
+        return [array_map(
+            static fn (array $route): array => array_values(array_filter($route, static fn (int $node): bool => ! isset($removed[$node]))) ?: $route,
+            $routes,
+        ), $points];
     }
 
     /**
      * @param array<int, Point2D> $points
+     * @param array<int, Box> $boxes
      */
-    private function isEmpty(array $points, int $a, int $b, int $c): bool
+    private function isEmpty(array $points, array $boxes, int $a, int $b, int $c): bool
     {
-        $size = max($this->geometry->distance($points[$a], $points[$c]), 1e-300);
-        $turn = static fn (Point2D $p, Point2D $q, Point2D $r): float => ($q->x - $p->x) * ($r->y - $p->y) - ($q->y - $p->y) * ($r->x - $p->x);
+        [$p, $q, $r] = [$points[$a], $points[$b], $points[$c]];
+        $size = max($this->geometry->distance($p, $r), 1e-300);
+        $others = array_diff_key($points, [$a => true, $b => true, $c => true]);
 
-        foreach ($points as $node => $point) {
-            if (in_array($node, [$a, $b, $c], true)) {
-                continue;
+        // Прямоугольник, который не задет старой дорогой, заходит в
+        // треугольник только углом.
+        foreach (array_diff_key($boxes, [$a => true, $c => true]) as [$left, $top, $right, $bottom]) {
+            if ($left <= max($p->x, $q->x, $r->x) && min($p->x, $q->x, $r->x) <= $right && $top <= max($p->y, $q->y, $r->y) && min($p->y, $q->y, $r->y) <= $bottom) {
+                array_push($others, new Point2D($left, $top), new Point2D($right, $top), new Point2D($right, $bottom), new Point2D($left, $bottom));
             }
+        }
 
-            $signs = [
-                $turn($points[$a], $points[$b], $point),
-                $turn($points[$b], $points[$c], $point),
-                $turn($points[$c], $points[$a], $point),
-            ];
+        $turn = static fn (Point2D $a, Point2D $b, Point2D $c): float => ($b->x - $a->x) * ($c->y - $a->y) - ($b->y - $a->y) * ($c->x - $a->x);
+
+        // Изгиба почти нет: внутри лежать нечему, а точки той же прямой
+        // дальше по ней не мешают.
+        $isFlat = abs($turn($p, $q, $r)) <= 1e-9 * $size ** 2;
+
+        foreach ($others as $point) {
+            $signs = [$turn($p, $q, $point), $turn($q, $r, $point), $turn($r, $p, $point)];
 
             // Точка на самой прямой мешает так же, как точка внутри.
-            if (min($signs) >= -1e-9 * $size ** 2 || max($signs) <= 1e-9 * $size ** 2) {
+            if (! $isFlat && (min($signs) >= -1e-9 * $size ** 2 || max($signs) <= 1e-9 * $size ** 2)) {
                 return false;
             }
 
-            if ($this->geometry->distanceToSegment($point, $points[$a], $points[$c]) < 1e-6 * $size) {
+            if ($this->geometry->distanceToSegment($point, $p, $r) < 1e-6 * $size) {
                 return false;
             }
         }
@@ -221,147 +412,32 @@ final readonly class HarnessPlaceService
     }
 
     /**
-     * Сдвинуть развилки: трассы короче, просветы не уже, чем нужно
-     * проводам. Масштаб рисунка подберётся сам, поэтому важно только
-     * отношение длины к самому тесному месту.
-     *
      * @param array<string, non-empty-list<int>> $routes
      * @param array<int, Point2D> $points
-     * @param array<int, Point2D> $places
-     *
-     * @return array<int, Point2D>
-     */
-    private function move(array $routes, array $points, array $places, float $force): array
-    {
-        $free = array_values(array_diff(array_keys($points), array_keys($places)));
-
-        if ($free === []) {
-            return $points;
-        }
-
-        $trunks = $this->getTrunks($routes);
-        $needs = $this->getNeeds($trunks, $points, $places);
-        $lines = array_map(static fn (array $trunk): array => [$trunk[0], $trunk[1]], $trunks);
-        $size = max($this->getSize($points), 1e-300);
-
-        // Запрещённое — то, до чего не доехать, ничего не задев; считается
-        // от начала круга, поэтому круги повторяются.
-        for ($round = 0; $round < 3; $round++) {
-            $start = $points;
-            $moved = $this->minimizer->minimize(
-                function (array $values) use ($start, $free, $trunks, $needs, $lines, $force, $size): array {
-                    $next = $start;
-
-                    foreach ($free as $index => $node) {
-                        $next[$node] = new Point2D($values[2 * $index] * $size, $values[2 * $index + 1] * $size);
-                    }
-
-                    if (! $this->motion->isTransitionPlanar($start, $next, $lines)) {
-                        return [INF, null];
-                    }
-
-                    [$value, $pull] = $this->getCost($next, $trunks, $needs, $force);
-                    $gradient = [];
-
-                    foreach ($free as $node) {
-                        array_push($gradient, $pull[$node][0] * $size, $pull[$node][1] * $size);
-                    }
-
-                    return [$value, $gradient];
-                },
-                array_merge(...array_map(static fn (int $node): array => [$start[$node]->x / $size, $start[$node]->y / $size], $free)),
-                1e-5,
-                150,
-            );
-
-            foreach ($free as $index => $node) {
-                $points[$node] = new Point2D($moved[2 * $index] * $size, $moved[2 * $index + 1] * $size);
-            }
-        }
-
-        return $points;
-    }
-
-    /**
-     * Слить соседние развилки, если вместе они дешевле: короткая трасса
-     * между двумя кругами развилок требует больше места, чем один круг.
-     *
-     * @param array<string, non-empty-list<int>> $routes
-     * @param array<int, Point2D> $points
-     * @param array<int, Point2D> $places
-     *
-     * @return array{array<string, non-empty-list<int>>, array<int, Point2D>}
-     */
-    private function contract(array $routes, array $points, array $places, float $force): array
-    {
-        do {
-            $changed = false;
-            $trunks = $this->getTrunks($routes);
-            $lines = array_map(static fn (array $trunk): array => [$trunk[0], $trunk[1]], $trunks);
-            [$value] = $this->getCost($points, $trunks, $this->getNeeds($trunks, $points, $places), $force);
-            usort($lines, fn (array $x, array $y): int => $this->geometry->distance($points[$x[0]], $points[$x[1]])
-                <=> $this->geometry->distance($points[$y[0]], $points[$y[1]]));
-
-            foreach ($lines as [$a, $b]) {
-                if (isset($places[$a]) || isset($places[$b])) {
-                    continue;
-                }
-
-                foreach ([$points[$a], $this->geometry->averagePoint([$points[$a], $points[$b]]), $points[$b]] as $target) {
-                    // Почти в одну точку: ребро между ними ещё есть.
-                    $near = fn (Point2D $from): Point2D => new Point2D(
-                        $target->x + ($from->x - $target->x) * 1e-3,
-                        $target->y + ($from->y - $target->y) * 1e-3,
-                    );
-
-                    if (! $this->motion->isTransitionPlanar($points, [$a => $near($points[$a]), $b => $near($points[$b])] + $points, $lines)) {
-                        continue;
-                    }
-
-                    $nextRoutes = array_map(fn (array $route): array => $this->cutLoops(
-                        array_map(static fn (int $node): int => $node === $a ? $b : $node, $route),
-                    ), $routes);
-                    $nextPoints = [$b => $target] + $points;
-                    unset($nextPoints[$a]);
-                    $nextTrunks = $this->getTrunks($nextRoutes);
-                    $nextPoints = array_intersect_key($nextPoints, $places + $this->getAround($nextRoutes));
-                    [$next] = $this->getCost($nextPoints, $nextTrunks, $this->getNeeds($nextTrunks, $nextPoints, $places), $force);
-
-                    if ($next < $value - 1e-6) {
-                        [$routes, $points, $changed] = [$nextRoutes, $nextPoints, true];
-
-                        break 2;
-                    }
-                }
-            }
-        } while ($changed);
-
-        return [$routes, $points];
-    }
-
-    /**
-     * @param array<string, non-empty-list<int>> $routes
-     * @param array<int, Point2D> $points
-     * @param array<int, Point2D> $places
      *
      * @return array<string, non-empty-list<int>>
      */
-    private function thin(array $routes, array $points, array $places, float $force): array
+    private function thin(array $routes, array $points, Room $room, bool $isWhole): array
     {
         $links = [];
 
-        foreach ($this->getTrunks($routes) as [$a, $b]) {
+        foreach ($this->hubs->getTrunks($routes) as [$a, $b]) {
             $links[$a][$b] = $links[$b][$a] = $this->geometry->distance($points[$a], $points[$b]);
         }
 
-        $net = new WireNet($links, array_fill_keys(array_keys($places), true), $force);
+        $net = new WireNet($links, array_fill_keys(array_keys($room->places), true), $room->force);
+        $near = [];
 
         foreach ($routes as $wire => $route) {
             $net->put($wire, $route);
+
+            if (array_intersect_key(array_flip($route), $room->free) !== []) {
+                $near[$wire] = true;
+            }
         }
 
-        $net->reroute();
-        $net->thin();
+        $net->reroute($isWhole ? null : $near);
+        $net->thin($isWhole ? null : $room->free);
         /** @var array<string, non-empty-list<int>> $result */
         $result = $net->routes();
 
@@ -369,137 +445,26 @@ final readonly class HarnessPlaceService
     }
 
     /**
-     * Логарифм длины трасс, измеренной в просветах, и его градиент —
-     * та же цель, что у проводки без заданных мест
-     * (`TutteWeightsRelaxation::relaxWires`), только просвет каждому нужен
-     * свой: толстым больше.
+     * Развилки — сразу за вершинами: от правки к правке номера не растут.
      *
-     * @param array<int, Point2D> $points
-     * @param list<array{int, int, int}> $trunks
-     * @param array{array<int, float>, list<float>} $needs радиусы узлов и полуширины трасс
-     *
-     * @return array{float, array<int, array{float, float}>}
-     */
-    private function getCost(array $points, array $trunks, array $needs, float $force): array
-    {
-        [$radii, $halves] = $needs;
-        $nodes = array_keys($points);
-        $pull = array_fill_keys($nodes, [0.0, 0.0]);
-        $length = 0.0;
-
-        foreach ($trunks as [$a, $b, $width]) {
-            $length += ($force + (1 - $force) * $width) * $this->geometry->distance($points[$a], $points[$b]);
-        }
-
-        $length = max($length, 1e-300);
-
-        foreach ($trunks as [$a, $b, $width]) {
-            $distance = max($this->geometry->distance($points[$a], $points[$b]), 1e-300);
-            $weight = ($force + (1 - $force) * $width) / ($length * $distance);
-            [$dx, $dy] = [$weight * ($points[$a]->x - $points[$b]->x), $weight * ($points[$a]->y - $points[$b]->y)];
-            $pull[$a] = [$pull[$a][0] + $dx, $pull[$a][1] + $dy];
-            $pull[$b] = [$pull[$b][0] - $dx, $pull[$b][1] - $dy];
-        }
-
-        // Тесные места: [узел, конец, конец, место на трассе, dx, dy, квадрат, теснота].
-        $tight = [];
-        $most = 0.0;
-
-        foreach ($nodes as $index => $a) {
-            foreach (array_slice($nodes, $index + 1) as $b) {
-                [$dx, $dy] = [$points[$a]->x - $points[$b]->x, $points[$a]->y - $points[$b]->y];
-                $square = max($dx * $dx + $dy * $dy, 1e-300);
-                $ratio = ($radii[$a] + $radii[$b]) ** 2 / $square;
-                $most = max($most, $ratio);
-                $tight[] = [$a, $b, $b, 0.0, $dx, $dy, $square, $ratio];
-            }
-        }
-
-        foreach ($trunks as $number => [$a, $b]) {
-            [$ex, $ey] = [$points[$b]->x - $points[$a]->x, $points[$b]->y - $points[$a]->y];
-            $along = max($ex * $ex + $ey * $ey, 1e-300);
-
-            foreach ($nodes as $node) {
-                if ($node === $a || $node === $b) {
-                    continue;
-                }
-
-                [$dx, $dy] = [$points[$node]->x - $points[$a]->x, $points[$node]->y - $points[$a]->y];
-                $place = min(1.0, max(0.0, ($dx * $ex + $dy * $ey) / $along));
-                [$dx, $dy] = [$dx - $place * $ex, $dy - $place * $ey];
-                $square = max($dx * $dx + $dy * $dy, 1e-300);
-                $ratio = ($radii[$node] + $halves[$number]) ** 2 / $square;
-                $most = max($most, $ratio);
-                $tight[] = [$node, $a, $b, $place, $dx, $dy, $square, $ratio];
-            }
-        }
-
-        if ($most <= 0.0) {
-            return [log($length), $pull];
-        }
-
-        $half = self::POWER / 2;
-        $sum = 0.0;
-
-        foreach ($tight as [, , , , , , , $ratio]) {
-            $sum += ($ratio / $most) ** $half;
-        }
-
-        foreach ($tight as [$node, $a, $b, $place, $dx, $dy, $square, $ratio]) {
-            $weight = -($ratio / $most) ** $half / ($sum * $square);
-            [$gx, $gy] = [$weight * $dx, $weight * $dy];
-            $pull[$node] = [$pull[$node][0] + $gx, $pull[$node][1] + $gy];
-            $pull[$a] = [$pull[$a][0] - (1 - $place) * $gx, $pull[$a][1] - (1 - $place) * $gy];
-            $pull[$b] = [$pull[$b][0] - $place * $gx, $pull[$b][1] - $place * $gy];
-        }
-
-        return [log($length) + log($most) / 2 + log($sum) / self::POWER, $pull];
-    }
-
-    /**
-     * Сколько места нужно узлам и трассам.
-     *
-     * @param list<array{int, int, int}> $trunks
+     * @param array<string, non-empty-list<int>> $routes
      * @param array<int, Point2D> $points
      * @param array<int, Point2D> $places
      *
-     * @return array{array<int, float>, list<float>}
+     * @return array{array<string, non-empty-list<int>>, array<int, Point2D>}
      */
-    private function getNeeds(array $trunks, array $points, array $places): array
+    private function renumber(array $routes, array $points, array $places): array
     {
-        $widest = array_fill_keys(array_keys($points), 1);
+        $next = max([0, ...array_keys($places)]) + 1;
+        $numbers = array_combine(array_keys($places), array_keys($places));
+        $result = $places;
 
-        foreach ($trunks as [$a, $b, $width]) {
-            $widest[$a] = max($widest[$a], $width);
-            $widest[$b] = max($widest[$b], $width);
+        foreach (array_diff_key($points, $places) as $hub => $point) {
+            $numbers[$hub] = $next;
+            $result[$next++] = $point;
         }
 
-        $radii = [];
-
-        foreach ($widest as $node => $width) {
-            $radii[$node] = $this->harness->getNodeRadius($width, ! isset($places[$node]));
-        }
-
-        return [$radii, array_map(fn (array $trunk): float => $this->harness->getTrunkHalf($trunk[2]), $trunks)];
-    }
-
-    /**
-     * @param array<string, non-empty-list<int>> $routes
-     *
-     * @return list<array{int, int, int}> концы и число проводов
-     */
-    private function getTrunks(array $routes): array
-    {
-        $result = [];
-
-        foreach ($routes as $route) {
-            for ($i = 1; $i < count($route); $i++) {
-                [$a, $b] = [min($route[$i - 1], $route[$i]), max($route[$i - 1], $route[$i])];
-                $result[$a.'-'.$b] = [$a, $b, ($result[$a.'-'.$b][2] ?? 0) + 1];
-            }
-        }
-
-        return array_values($result);
+        return [array_map(static fn (array $route): array => array_map(static fn (int $node): int => $numbers[$node], $route), $routes), $result];
     }
 
     /**
@@ -511,44 +476,12 @@ final readonly class HarnessPlaceService
     {
         $result = [];
 
-        foreach ($this->getTrunks($routes) as [$a, $b]) {
+        foreach ($this->hubs->getTrunks($routes) as [$a, $b]) {
             $result[$a][$b] = true;
             $result[$b][$a] = true;
         }
 
         return $result;
-    }
-
-    /**
-     * @param non-empty-list<int> $route
-     *
-     * @return non-empty-list<int>
-     */
-    private function cutLoops(array $route): array
-    {
-        $result = [$route[0]];
-
-        foreach (array_slice($route, 1) as $node) {
-            $place = array_search($node, $result, true);
-            $result = [$result[0], ...array_slice($result, 1, $place === false ? null : $place)];
-
-            if ($place === false) {
-                $result[] = $node;
-            }
-        }
-
-        return $result;
-    }
-
-    /**
-     * @param array<int, Point2D> $points
-     */
-    private function getSize(array $points): float
-    {
-        $xs = array_map(static fn (Point2D $point): float => $point->x, array_values($points)) ?: [0.0];
-        $ys = array_map(static fn (Point2D $point): float => $point->y, array_values($points)) ?: [0.0];
-
-        return max(max($xs) - min($xs), max($ys) - min($ys));
     }
 
     /**

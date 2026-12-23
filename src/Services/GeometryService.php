@@ -11,6 +11,10 @@ use LogicException;
  * Плоская геометрия, на которой стоит расслабление укладки.
  *
  * Сервис ничего не знает о графе: он работает с точками и многоугольниками.
+ *
+ * Прямоугольник `Box` — лево, верх, право, низ; ось y вниз.
+ *
+ * @phpstan-type Box array{float, float, float, float}
  */
 final readonly class GeometryService
 {
@@ -131,6 +135,52 @@ final readonly class GeometryService
     public function distanceToSegment(Point2D $point, Point2D $a, Point2D $b): float
     {
         return $this->distance($point, $this->closestOnSegment($point, $a, $b));
+    }
+
+    /**
+     * Просвет между отрезком и прямоугольником, который он не пересекает.
+     *
+     * @param Box $box
+     *
+     * @return array{float, float, float, float} квадрат, место на отрезке и вектор от отрезка к прямоугольнику
+     */
+    public function getBoxGap(Point2D $a, Point2D $b, array $box): array
+    {
+        [$left, $top, $right, $bottom] = $box;
+        $result = [INF, 0.0, 0.0, 0.0];
+
+        foreach ([[$a, 0.0], [$b, 1.0]] as [$point, $place]) {
+            $dx = $point->x < $left ? $left - $point->x : ($point->x > $right ? $right - $point->x : 0.0);
+            $dy = $point->y < $top ? $top - $point->y : ($point->y > $bottom ? $bottom - $point->y : 0.0);
+            $square = $dx * $dx + $dy * $dy;
+
+            if ($square < $result[0]) {
+                $result = [$square, $place, $dx, $dy];
+            }
+        }
+
+        [$ex, $ey] = [$b->x - $a->x, $b->y - $a->y];
+        $along = $ex * $ex + $ey * $ey;
+
+        if ($along <= 0.0) {
+            return $result;
+        }
+
+        foreach ([[$left, $top], [$right, $top], [$right, $bottom], [$left, $bottom]] as [$x, $y]) {
+            [$dx, $dy] = [$x - $a->x, $y - $a->y];
+            $place = ($dx * $ex + $dy * $ey) / $along;
+
+            if ($place > 0.0 && $place < 1.0) {
+                [$dx, $dy] = [$dx - $place * $ex, $dy - $place * $ey];
+                $square = $dx * $dx + $dy * $dy;
+
+                if ($square < $result[0]) {
+                    $result = [$square, $place, $dx, $dy];
+                }
+            }
+        }
+
+        return $result;
     }
 
     /**

@@ -14,6 +14,7 @@ use EugeneErg\Graphs\ValueObjects\Harness\Crossed;
 use EugeneErg\Graphs\ValueObjects\Harness\Harness;
 use EugeneErg\Graphs\ValueObjects\Harness\HarnessDrawing;
 use EugeneErg\Graphs\ValueObjects\Harness\WirePiece;
+use EugeneErg\Graphs\ValueObjects\Orthogonal\PadSize;
 use EugeneErg\Graphs\ValueObjects\Point2D;
 use Exception;
 use InvalidArgumentException;
@@ -29,7 +30,8 @@ use InvalidArgumentException;
  * жгуту нужны разные места. Потом по каркасу раскладываются провода
  * (`HarnessGeometryService`). Несвязные куски ставятся в ряд.
  *
- * Если вершины уже стоят, каркас ищется между ними (`HarnessPlaceService`).
+ * Если вершины уже стоят, каркас ищется между ними (`HarnessPlaceService`);
+ * так же правится и готовый рисунок.
  */
 final readonly class HarnessLayoutService
 {
@@ -61,6 +63,8 @@ final readonly class HarnessLayoutService
      *     Рисунок выходит в другом масштабе, но вершины стоят так же.
      *     Без пересечений при заданных местах не обойтись, поэтому только
      *     вместе с `$insulated`
+     * @param array<int, PadSize> $sizes размеры вершин в тех же единицах, что и места: чужие провода
+     *     их обходят. Вершина без размера — точка. Без мест не действует
      *
      * @throws IncompatibleConstraintException
      * @throws NotPlanarGraphException
@@ -75,6 +79,7 @@ final readonly class HarnessLayoutService
         ?OuterFace $outerFace = null,
         bool $insulated = false,
         ?array $places = null,
+        array $sizes = [],
     ): HarnessDrawing {
         if (! ($force >= 0 && $force <= 1)) {
             throw new InvalidArgumentException(sprintf('Сила стягивания — от 0 до 1, а не %s.', $force));
@@ -85,7 +90,7 @@ final readonly class HarnessLayoutService
                 throw new InvalidArgumentException('Места вершин задаются только проводам в изоляции (insulated: true) и без внешнего поля.');
             }
 
-            return $this->drawAt($connections, $places, $force);
+            return $this->drawAt($connections, $places, $force, $sizes);
         }
 
         $drawings = [];
@@ -130,12 +135,27 @@ final readonly class HarnessLayoutService
     }
 
     /**
+     * Поправить готовый рисунок: незадетое остаётся на месте. Провода
+     * в изоляции, как и при заданных местах.
+     *
+     * @param HarnessDrawing $before хватит `vertexes`, `hubs` и `routes`
+     * @param array<int, array<int, true>> $connections новый граф; чего в нём нет, то из рисунка уходит
+     * @param array<int, Point2D> $places места новых и сдвинутых вершин в единицах прежнего рисунка
+     * @param array<int, PadSize> $sizes размеры вершин в единицах прежнего рисунка
+     */
+    public function patch(HarnessDrawing $before, array $connections, array $places, float $force = 0.8, array $sizes = []): HarnessDrawing
+    {
+        return $this->drawAt($connections, $places + array_intersect_key($before->vertexes, $connections), $force, $sizes, $before);
+    }
+
+    /**
      * Все куски графа — одной проводкой: места у них общие.
      *
      * @param array<int, array<int, true>> $connections
      * @param array<int, Point2D> $places
+     * @param array<int, PadSize> $sizes
      */
-    private function drawAt(array $connections, array $places, float $force): HarnessDrawing
+    private function drawAt(array $connections, array $places, float $force, array $sizes, ?HarnessDrawing $before = null): HarnessDrawing
     {
         if (array_diff_key($connections, $places) !== [] || array_diff_key($places, $connections) !== []) {
             throw new InvalidArgumentException('Места нужны всем вершинам графа и только им.');
@@ -147,7 +167,16 @@ final readonly class HarnessLayoutService
 
         ksort($places);
 
-        return $this->join([$this->geometry->draw(...$this->place->create($connections, $places, $force))]);
+        $boxes = [];
+
+        foreach (array_intersect_key($sizes, $places) as $vertex => $size) {
+            [$x, $y] = [$places[$vertex]->x, $places[$vertex]->y];
+            $boxes[$vertex] = [$x - $size->width / 2, $y - $size->height / 2, $x + $size->width / 2, $y + $size->height / 2];
+        }
+
+        [$harness, $points, $boxes] = $this->place->create($connections, $places, $force, $boxes, $before);
+
+        return $this->join([$this->geometry->draw($harness, $points, $boxes, true)]);
     }
 
     private function drawComponent(Crossed $crossed, float $force): HarnessDrawing
@@ -194,6 +223,8 @@ final readonly class HarnessLayoutService
         $trench = 0.0;
         $wire = 0.0;
         $left = 0.0;
+        $hubs = $routes = [];
+        $next = max([0, ...array_merge(...array_map(static fn (HarnessDrawing $drawing): array => array_keys($drawing->vertexes), $drawings))]) + 1;
 
         foreach ($drawings as $drawing) {
             [$low, $high] = $drawing->bounds();
@@ -206,6 +237,15 @@ final readonly class HarnessLayoutService
             array_push($ties, ...self::shift($drawing->ties, $shift));
             $bridges += array_map(static fn (array $lines): array => self::shift($lines, $shift), $drawing->bridges);
             array_push($bundles, ...$drawing->bundles);
+            // У каждого куска свои номера развилок, вместе они бы совпали.
+            $numbers = [];
+
+            foreach (array_map($shift, $drawing->hubs) as $hub => $point) {
+                $numbers[$hub] = $next;
+                $hubs[$next++] = $point;
+            }
+
+            $routes += array_map(static fn (array $route): array => array_map(static fn (int $node): int => $numbers[$node] ?? $node, $route), $drawing->routes);
             $trench += $drawing->trench;
             $wire += $drawing->wire;
             $left += $high->x - $low->x + self::GAP;
@@ -213,8 +253,9 @@ final readonly class HarnessLayoutService
 
         ksort($vertexes);
         ksort($wires);
+        ksort($routes);
 
-        return new HarnessDrawing($vertexes, $wires, $ties, $bundles, $trench, $wire, $bridges);
+        return new HarnessDrawing($vertexes, $wires, $ties, $bundles, $trench, $wire, $bridges, $hubs, $routes);
     }
 
     /**

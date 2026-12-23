@@ -238,6 +238,24 @@ $svg = $factory->harness()->connectionsToSvg(
 но вершины стоят так же, а трассы и развилки ложатся между ними и обходят
 чужие.
 
+Приборам можно задать и размеры, в тех же единицах: тогда провода не заходят
+под чужой прибор. А готовый рисунок — править: незадетые трассы и развилки
+остаются на месте, и на это уходят сотые доли секунды.
+
+```php
+$harness = $factory->harness();
+$drawing = $harness->connectionsToDrawing(
+    $connections, new SliceAggregate(new ZeroSlice()), 1.0, insulated: true, places: $places,
+    sizes: [0 => new PadSize(12, 4), 1 => new PadSize(8, 4)], // без размера — точка
+);
+// Вершину 1 сдвинули. Места и размеры — в единицах рисунка, который правят.
+$drawing = $harness->patch($drawing, $connections, [1 => new Point2D(40, 90)], 1.0, $sizes);
+```
+
+В `$connections` передаётся новый граф целиком: чего в нём нет, то из рисунка
+уходит. Для правки хватит трёх полей прежнего рисунка — `vertexes`, `hubs`
+и `routes`, остальное хранить не нужно.
+
 Сколько искать лучшие места, задаёт `$factory->harness(tolerance: 0.001)`:
 больше — быстрее и грубее, 0 — до упора. То же у обычного рисунка:
 `$factory->create($factory->relaxation(tolerance: 0.01))`.
