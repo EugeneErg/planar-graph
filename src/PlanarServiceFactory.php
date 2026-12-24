@@ -14,6 +14,7 @@ use EugeneErg\Graphs\Services\BallMorphService;
 use EugeneErg\Graphs\Services\BallSvgService;
 use EugeneErg\Graphs\Services\CanvasService;
 use EugeneErg\Graphs\Services\ClearanceService;
+use EugeneErg\Graphs\Services\CompactLayoutService;
 use EugeneErg\Graphs\Services\CoordinateService;
 use EugeneErg\Graphs\Services\CrossingService;
 use EugeneErg\Graphs\Services\EdgeService;
@@ -24,6 +25,7 @@ use EugeneErg\Graphs\Services\FieldOrderService;
 use EugeneErg\Graphs\Services\FlowDiagramService;
 use EugeneErg\Graphs\Services\FlowOrderService;
 use EugeneErg\Graphs\Services\FlowRowService;
+use EugeneErg\Graphs\Services\FramedPlaceService;
 use EugeneErg\Graphs\Services\FrameService;
 use EugeneErg\Graphs\Services\FreeRoutingService;
 use EugeneErg\Graphs\Services\GeometryService;
@@ -247,12 +249,29 @@ final class PlanarServiceFactory
             $this->crossing(),
             new HarnessTopologyService(),
             $this->harnessPlace(),
-            new FrameService(),
             new EmbeddingService(),
-            $this->coordinate(),
-            new TutteWeightsRelaxation($this->geometry(), $this->motion(), $this->tutteBase(), tolerance: $tolerance),
+            $this->framedPlace($tolerance),
             new HarnessGeometryService($this->geometry(), new WireOrderService()),
             new HarnessSvgService(),
+        );
+    }
+
+    /**
+     * Прямые рёбра без окружности: край любой, рёбра короткие.
+     *
+     * @param float $tolerance см. `relaxation()`
+     */
+    public function compact(float $tolerance = 0.001): CompactLayoutService
+    {
+        return new CompactLayoutService($this->create(), $this->framedPlace($tolerance), $this->clearance());
+    }
+
+    private function framedPlace(float $tolerance): FramedPlaceService
+    {
+        return new FramedPlaceService(
+            new FrameService(),
+            $this->coordinate(),
+            new TutteWeightsRelaxation($this->geometry(), $this->motion(), $this->tutteBase(), tolerance: $tolerance),
         );
     }
 

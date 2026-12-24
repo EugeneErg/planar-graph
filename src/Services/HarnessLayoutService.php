@@ -42,10 +42,8 @@ final readonly class HarnessLayoutService
         private CrossingService $crossing,
         private HarnessTopologyService $topology,
         private HarnessPlaceService $place,
-        private FrameService $frame,
         private EmbeddingService $embedding,
-        private CoordinateService $coordinate,
-        private TutteWeightsRelaxation $relaxation,
+        private FramedPlaceService $framed,
         private HarnessGeometryService $geometry,
         private HarnessSvgService $svg,
     ) {
@@ -199,9 +197,6 @@ final readonly class HarnessLayoutService
      */
     private function getPlaces(Harness $harness, float $force): array
     {
-        [$outer, $faces] = $this->frame->wrap($this->embedding->fromRotation($harness->rotation, ...$harness->outer));
-        $circle = $this->coordinate->getOuterCoordinates($outer, 100.0);
-        $start = $circle + array_map(static fn (): Point2D => new Point2D(), $harness->rotation);
         $wires = [];
 
         foreach ($harness->widths() as $trunk => $width) {
@@ -209,13 +204,7 @@ final readonly class HarnessLayoutService
             $wires[] = [$a, $b, $force + (1 - $force) * $width];
         }
 
-        $places = $this->coordinate->getBarycentricCoordinates($outer, $faces, $start);
-
-        if ($wires !== []) {
-            $places = $this->relaxation->relaxWires($outer, $faces, $places, $wires);
-        }
-
-        return array_intersect_key($places, $harness->rotation);
+        return $this->framed->place($this->embedding->fromRotation($harness->rotation, ...$harness->outer), $wires);
     }
 
     /**
