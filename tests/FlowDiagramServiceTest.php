@@ -72,6 +72,20 @@ final class FlowDiagramServiceTest extends AbstractTestCase
         self::assertSame([3 => [3, 1]], $up);
     }
 
+    /**
+     * Заявка, проверка, оплата или уточнение и снова заявка: у проверки стрелок
+     * наружу больше, но начали схему с заявки, а наверх и так идёт одна стрелка.
+     */
+    public function testCycleStartsWithTheFirstNamed(): void
+    {
+        $arrows = [[0, 1], [1, 2], [1, 3], [3, 0]];
+        $drawing = self::factory()->flowDiagram()->connectionsToDrawing(self::edgesToConnections($arrows), $arrows);
+
+        foreach ([1, 2, 3] as $vertex) {
+            self::assertLessThan($drawing->vertexes[$vertex]->y, $drawing->vertexes[0]->y);
+        }
+    }
+
     public function testTreeIsDrawnWithoutCrossingsAndBendsWhereItCan(): void
     {
         $arrows = [];
