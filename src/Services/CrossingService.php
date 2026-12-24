@@ -42,6 +42,8 @@ final readonly class CrossingService
     {
         $flat = $this->layers->split($connections)[0];
         $result = [];
+        // Номера пересечений не повторяют ни вершин, ни пересечений в других кусках.
+        $next = max([0, ...array_keys($connections)]) + 1;
 
         foreach ($this->planar->connectionsToEmbeddings($flat, $slice) as $embedding) {
             $missing = [];
@@ -54,7 +56,9 @@ final readonly class CrossingService
                 }
             }
 
-            $result[] = $missing === [] ? Crossed::planar($embedding) : $this->insert($embedding, $missing);
+            $part = $missing === [] ? Crossed::planar($embedding) : $this->insert($embedding, $missing, $next);
+            $next = max([$next, ...array_map(static fn (int $vertex): int => $vertex + 1, array_keys($part->embedding->rotation))]);
+            $result[] = $part;
         }
 
         return $result;
@@ -63,9 +67,9 @@ final readonly class CrossingService
     /**
      * @param list<array{int, int}> $missing
      */
-    private function insert(Embedding $embedding, array $missing): Crossed
+    private function insert(Embedding $embedding, array $missing, int $next): Crossed
     {
-        $draft = new CrossedDraft($embedding->rotation);
+        $draft = new CrossedDraft($embedding->rotation, $next);
 
         foreach ($missing as [$a, $b]) {
             if (! $draft->insert($a, $b)) {

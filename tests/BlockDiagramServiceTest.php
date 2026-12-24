@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Tests;
 
 use EugeneErg\Graphs\Aggregates\SliceAggregate;
+use EugeneErg\Graphs\Services\MinCostFlowService;
+use EugeneErg\Graphs\Services\TightenService;
+use EugeneErg\Graphs\ValueObjects\Harness\Crossed;
 use EugeneErg\Graphs\ValueObjects\Orthogonal\OrthogonalDrawing;
 use EugeneErg\Graphs\ValueObjects\Orthogonal\PadSize;
 use EugeneErg\Graphs\ValueObjects\Point2D;
@@ -91,6 +94,78 @@ final class BlockDiagramServiceTest extends AbstractTestCase
         $drawing = self::factory()->blockDiagram()->connectionsToDrawing($graph, new SliceAggregate(new ZeroSlice()), $sizes);
 
         self::assertSame(0, self::assertValid($drawing, $graph, $sizes));
+    }
+
+    /**
+     * У блока много связей, и на его стороне им тесно: они сходятся к нему
+     * веером, а лишних пересечений от этого нет.
+     */
+    #[DataProvider('getSeeds')]
+    public function testFinishingAddsNoCrossings(int $seed): void
+    {
+        $random = new Randomizer(new Mt19937($seed));
+        [$connections, , $sizes] = self::getScheme($random, 18, 22);
+
+        for ($vertex = 3; $vertex < 18; $vertex += 2) {
+            $connections[1][$vertex] = $connections[$vertex][1] = true;
+        }
+
+        $slice = static fn (): SliceAggregate => new SliceAggregate(new ZeroSlice());
+        $least = array_sum(array_map(
+            static fn (Crossed $part): int => $part->crossings(),
+            self::factory()->crossing()->cross($connections, $slice()),
+        ));
+        $drawing = self::factory()->blockDiagram()->connectionsToDrawing($connections, $slice(), $sizes);
+
+        self::assertSame($least, self::assertValid($drawing, $connections, $sizes));
+
+        foreach ($drawing->boxes as $vertex => [$low, $high]) {
+            self::assertEqualsWithDelta($sizes[$vertex]->width, $high->x - $low->x, 1e-6);
+            self::assertEqualsWithDelta($sizes[$vertex]->height, $high->y - $low->y, 1e-6);
+        }
+
+        foreach ($drawing->edges as $edge => $points) {
+            foreach (array_map(intval(...), explode('-', $edge)) as $end => $vertex) {
+                [$low, $high] = $drawing->boxes[$vertex];
+                $point = $points[$end === 0 ? 0 : count($points) - 1];
+                self::assertEqualsWithDelta(0, min(abs($point->x - $low->x), abs($point->x - $high->x), abs($point->y - $low->y), abs($point->y - $high->y)), 1e-6);
+            }
+        }
+    }
+
+    /**
+     * Линии уже коротки: второй раз сжимать нечего, а раздвинутое сходится назад.
+     */
+    public function testSpreadDrawingIsTightened(): void
+    {
+        [$connections, , $sizes] = self::getScheme(new Randomizer(new Mt19937(7)), 16, 24);
+        $drawing = self::factory()->blockDiagram()->connectionsToDrawing($connections, new SliceAggregate(new ZeroSlice()), $sizes);
+        // Просветы втрое шире, а блоки те же.
+        $far = static fn (Point2D $point): Point2D => new Point2D($point->x * 3, $point->y * 3);
+        $wide = new OrthogonalDrawing(
+            array_map($far, $drawing->vertexes),
+            array_map(static fn (array $points): array => array_map($far, $points), $drawing->edges),
+            $drawing->bends,
+            array_map(static fn (array $box): array => [$far($box[0]), $far($box[1])], $drawing->boxes),
+        );
+        $big = array_map(static fn (PadSize $size): PadSize => new PadSize($size->width * 3, $size->height * 3), $sizes);
+        $tight = (new TightenService(new MinCostFlowService()))->tighten($wide);
+
+        self::assertValid($tight, $connections, $big);
+        self::assertLessThan(0.9 * self::measure($wide), self::measure($tight));
+    }
+
+    private static function measure(OrthogonalDrawing $drawing): float
+    {
+        $length = 0.0;
+
+        foreach ($drawing->edges as $points) {
+            for ($index = 1; $index < count($points); $index++) {
+                $length += abs($points[$index]->x - $points[$index - 1]->x) + abs($points[$index]->y - $points[$index - 1]->y);
+            }
+        }
+
+        return $length;
     }
 
     public function testEditTouchesOnlyWhatMoved(): void

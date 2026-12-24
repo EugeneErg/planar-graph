@@ -22,9 +22,10 @@ use InvalidArgumentException;
  * среди уже лежащих (`SheetPathService`): длина, повороты и пересечения.
  * Где шага просвета нет, линии жмутся друг к другу.
  *
- * Если мест не задали, их выбирает ортогональный рисунок: наибольшая часть
- * графа, которая ложится без пересечений, рисуется им, остальные рёбра
- * прокладываются поверх.
+ * Если мест не задали, их выбирает ортогональный рисунок: рёбра, которым
+ * плоского места нет, вставляются через как можно меньше чужих
+ * (`CrossingService`), а готовое сжимается до самых коротких линий
+ * (`TightenService`).
  *
  * Правка — тот же путь: перекладываются только линии, которых она коснулась.
  *
@@ -32,8 +33,8 @@ use InvalidArgumentException;
  */
 final readonly class BlockDiagramService
 {
-    /** Сколько шагов в клетке ортогонального рисунка: между блоками пройдёт линия, и не вплотную. */
-    private const float CELL = 4.0;
+    /** Сколько шагов в клетке ортогонального рисунка: веерам хватает места, а лишнее потом уберёт сжатие. */
+    private const float CELL = 8.0;
 
     /** Во сколько шагов обходится пересечь чужую линию. */
     private const float CROSSING = 30.0;
@@ -44,6 +45,9 @@ final readonly class BlockDiagramService
     /** Ближе к углу блока линия с него не сходит. */
     private const float CORNER = 0.5;
 
+    /** Сколько места снаружи блока есть у веера: столько же нужно вееру блока напротив. */
+    private const float FAN = (self::CELL - 2 * self::CORNER) / 2;
+
     /** Просвет, когда линии приходится лечь на чужую. */
     private const float SQUEEZE = 0.05;
 
@@ -51,10 +55,11 @@ final readonly class BlockDiagramService
     private const int ROUNDS = 1;
 
     public function __construct(
-        private LayerService $layers,
+        private CrossingService $crossing,
         private OrthogonalLayoutService $orthogonal,
         private PadSizeService $padSize,
         private SheetPathService $paths,
+        private TightenService $tighten,
     ) {
     }
 
@@ -71,20 +76,18 @@ final readonly class BlockDiagramService
             return $this->patch(new OrthogonalDrawing([], [], 0), $connections, $places, $sizes);
         }
 
-        $drawing = $this->orthogonal->connectionsToDrawing($this->layers->split($connections)[0] ?? $connections, $slice);
+        $drawing = $this->orthogonal->crossedToDrawing($connections, $this->crossing->cross($connections, $slice));
         $sizes = $this->getSizes($connections, $sizes);
         $sheet = new LayeredSheet($this->padSize->fit($this->toSheet($drawing), $sizes));
         $edges = $this->getEdges($connections);
 
         // У блока, от которого идёт много линий, сторона вышла длиннее, чем
-        // просили. Он сжимается, а линии, оставшиеся без края, ищут новый.
+        // просили. Он сжимается, а линии сходятся к нему.
         foreach ($sizes as $vertex => $size) {
             $this->shrink($sheet, $vertex, $size, $edges);
         }
 
-        $this->route($sheet, array_diff_key($edges, $sheet->traces(0)));
-
-        return $this->toDrawing($sheet);
+        return $this->tighten->tighten($this->toDrawing($sheet));
     }
 
     /**
@@ -201,8 +204,9 @@ final readonly class BlockDiagramService
     }
 
     /**
-     * Сжать блок до заданного размера; линии дотягиваются до нового края по
-     * бывшему блоку, где чужого нет.
+     * Сжать блок до заданного размера. Линии дотягиваются до нового края по
+     * бывшему блоку, где чужого нет, а кому напротив края больше нет, сходятся
+     * к нему веером: крайние ближе к блоку, поэтому друг друга не пересекают.
      *
      * @param array<string, array{int, int}> $edges
      */
@@ -214,59 +218,122 @@ final readonly class BlockDiagramService
             return;
         }
 
-        $exits = $this->getExits($sheet, $vertex, $edges);
-        [$left, $right] = $this->narrow($old[0], $old[2], $size->width, $exits[1]);
-        [$top, $bottom] = $this->narrow($old[1], $old[3], $size->height, $exits[0]);
-        $new = [$left, $top, $right, $bottom];
+        // Сторона => линия => где сходит; сторона: 0 и 1 — слева и справа, 2 и 3 — снизу и сверху.
+        $sides = $this->getExits($sheet, $vertex, $edges);
+        [$left, $right] = $this->narrow($old[0], $old[2], $size->width, array_values($sides[2] + $sides[3]));
+        [$bottom, $top] = $this->narrow($old[1], $old[3], $size->height, array_values($sides[0] + $sides[1]));
+        $new = [$left, $bottom, $right, $top];
         $sheet->putPad($vertex, $new);
 
-        foreach ($sheet->traces(0) as $edge => $points) {
-            foreach ([0, 1] as $end) {
-                if ($edges[$edge][$end] !== $vertex) {
-                    continue;
+        foreach ($sides as $side => $exits) {
+            $axis = intdiv($side, 2);
+            $isFar = $side % 2 === 1;
+            $places = $this->squeeze($exits, $new[1 - $axis], $new[3 - $axis]);
+            $levels = $this->getLevels($exits, $places);
+            $step = min(1.0, self::FAN / (1 + max([0, ...$levels])));
+
+            foreach ($exits as $edge => $exit) {
+                $points = $sheet->traces(0)[$edge];
+                $isBack = $edges[$edge][0] !== $vertex;
+                $points = $isBack ? array_reverse($points) : $points;
+                $rim = $new[$isFar ? $axis + 2 : $axis];
+                $point = static fn (float $along, float $across): array => $axis === 0 ? [$along, $across] : [$across, $along];
+                $start = [$point($rim, $places[$edge])];
+
+                if (isset($levels[$edge])) {
+                    $knee = $old[$isFar ? $axis + 2 : $axis] + ($isFar ? $step : -$step) * $levels[$edge];
+                    array_push($start, $point($knee, $places[$edge]), $point($knee, $exit));
                 }
 
-                $index = $end === 0 ? 0 : count($points) - 1;
-                $next = $points[$end === 0 ? 1 : $index - 1];
-                $axis = $points[$index][1] === $next[1] ? 0 : 1;
-                $side = 1 - $axis;
-
-                if ($points[$index][$side] < $new[$side] || $points[$index][$side] > $new[$side + 2]) {
-                    $sheet->removeTrace($edge);
-
-                    continue 2;
-                }
-
-                $rim = $next[$axis] < $points[$index][$axis] ? $new[$axis] : $new[$axis + 2];
-                $points[$index] = $axis === 0 ? [$rim, $next[1]] : [$next[0], $rim];
-                $sheet->putTrace(0, $edge, $points);
+                $points = [...$start, ...array_slice($points, 1)];
+                $sheet->putTrace(0, $edge, $isBack ? array_reverse($points) : $points);
             }
         }
     }
 
     /**
-     * Где линии сходят с блока: с боковых сторон — высоты, с остальных —
-     * места по ширине.
+     * Где линии сходят с блока: по сторонам.
      *
      * @param array<string, array{int, int}> $edges
      *
-     * @return array{list<float>, list<float>}
+     * @return array{array<string, float>, array<string, float>, array<string, float>, array<string, float>}
      */
     private function getExits(LayeredSheet $sheet, int $vertex, array $edges): array
     {
-        $exits = [[], []];
+        $exits = [[], [], [], []];
 
         foreach ($sheet->traces(0) as $edge => $points) {
-            foreach ([0, 1] as $end) {
-                if ($edges[$edge][$end] === $vertex) {
-                    $index = $end === 0 ? 0 : count($points) - 1;
-                    $axis = $points[$index][1] === $points[$end === 0 ? 1 : $index - 1][1] ? 0 : 1;
-                    $exits[$axis][] = $points[$index][1 - $axis];
-                }
+            if (! in_array($vertex, $edges[$edge], true)) {
+                continue;
             }
+
+            [$point, $next] = $edges[$edge][0] === $vertex ? $points : array_reverse($points);
+            $axis = $point[1] === $next[1] ? 0 : 1;
+            $exits[2 * $axis + ($next[$axis] > $point[$axis] ? 1 : 0)][$edge] = $point[1 - $axis];
         }
 
         return $exits;
+    }
+
+    /**
+     * Уместить выходы на стороне, не меняя порядка: каждый как можно ближе
+     * к прежнему месту, а где шага просвета нет — теснее.
+     *
+     * @param array<string, float> $exits
+     *
+     * @return array<string, float>
+     */
+    private function squeeze(array $exits, float $low, float $high): array
+    {
+        asort($exits);
+        $corner = min(self::CORNER, ($high - $low) / 4);
+        [$low, $high] = [$low + $corner, $high - $corner];
+        $count = count($exits);
+        $gap = min(1.0, ($high - $low) / max(1, $count - 1));
+        $places = [];
+        $index = 0;
+
+        foreach ($exits as $edge => $exit) {
+            // Слева и справа остаётся место остальным.
+            $least = $index === 0 ? $low : max($low, end($places) + $gap);
+            $place = max($least, min($high - $gap * ($count - 1 - $index), $exit));
+            // Сдвиг на ошибку округления — не сдвиг: прямая перестала бы быть прямой.
+            $places[$edge] = abs($place - $exit) < 1e-6 ? $exit : $place;
+            $index++;
+        }
+
+        return $places;
+    }
+
+    /**
+     * На каком уровне от блока линия сворачивает к своему выходу; кому
+     * сворачивать не надо, того здесь нет.
+     *
+     * @param array<string, float> $exits
+     * @param array<string, float> $places
+     *
+     * @return array<string, int>
+     */
+    private function getLevels(array $exits, array $places): array
+    {
+        $levels = [];
+        $count = 0;
+
+        foreach ($places as $edge => $place) {
+            if ($exits[$edge] < $place) {
+                $levels[$edge] = ++$count;
+            }
+        }
+
+        $count = 0;
+
+        foreach (array_reverse($places, true) as $edge => $place) {
+            if ($exits[$edge] > $place) {
+                $levels[$edge] = ++$count;
+            }
+        }
+
+        return $levels;
     }
 
     /**
@@ -317,7 +384,7 @@ final readonly class BlockDiagramService
 
         foreach ($drawing->vertexes as $vertex => $point) {
             [$low, $high] = $drawing->boxes[$vertex] ?? [$point, $point];
-            $pads[$vertex] = [$scale($low, -0.5), $scale($high, 0.5)];
+            $pads[$vertex] = [$scale($low, -self::CORNER), $scale($high, self::CORNER)];
         }
 
         foreach ($drawing->edges as $edge => $points) {
@@ -330,11 +397,11 @@ final readonly class BlockDiagramService
     }
 
     /**
-     * На полшага к следующей точке: там край площадки.
+     * К следующей точке до края площадки.
      */
     private function step(Point2D $from, Point2D $to): Point2D
     {
-        return new Point2D($from->x + 0.5 * ($to->x <=> $from->x), $from->y + 0.5 * ($to->y <=> $from->y));
+        return new Point2D($from->x + self::CORNER * ($to->x <=> $from->x), $from->y + self::CORNER * ($to->y <=> $from->y));
     }
 
     private function toDrawing(LayeredSheet $sheet): OrthogonalDrawing

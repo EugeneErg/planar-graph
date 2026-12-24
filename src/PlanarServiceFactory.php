@@ -57,6 +57,7 @@ use EugeneErg\Graphs\Services\SketchGeometryService;
 use EugeneErg\Graphs\Services\SketchPathService;
 use EugeneErg\Graphs\Services\StoryService;
 use EugeneErg\Graphs\Services\SvgService;
+use EugeneErg\Graphs\Services\TightenService;
 use EugeneErg\Graphs\Services\TopologicalRoutingService;
 use EugeneErg\Graphs\Services\TraceStraighteningService;
 use EugeneErg\Graphs\Services\TreeService;
@@ -105,6 +106,14 @@ final class PlanarServiceFactory
     public function layers(): LayerService
     {
         return new LayerService($this->create());
+    }
+
+    /**
+     * Непланарный граф на одной плоскости с пересечениями.
+     */
+    public function crossing(): CrossingService
+    {
+        return new CrossingService($this->layers(), $this->create(), new EmbeddingService());
     }
 
     /**
@@ -187,7 +196,13 @@ final class PlanarServiceFactory
      */
     public function blockDiagram(): BlockDiagramService
     {
-        return new BlockDiagramService($this->layers(), $this->orthogonal(), new PadSizeService(), new SheetPathService());
+        return new BlockDiagramService(
+            $this->crossing(),
+            $this->orthogonal(),
+            new PadSizeService(),
+            new SheetPathService(),
+            new TightenService(new MinCostFlowService()),
+        );
     }
 
     /**
@@ -207,7 +222,7 @@ final class PlanarServiceFactory
     {
         return new HarnessLayoutService(
             $this->create(),
-            new CrossingService($this->layers(), $this->create(), new EmbeddingService()),
+            $this->crossing(),
             new HarnessTopologyService(),
             $this->harnessPlace(),
             new FrameService(),
