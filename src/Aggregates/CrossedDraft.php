@@ -19,15 +19,12 @@ final class CrossedDraft
     /** @var array<int, array<int, string>> кусок ребра в обе стороны => чьё это ребро */
     private array $owners = [];
 
-    private int $next;
-
     /**
      * @param array<int, list<int>> $rotation соседи против часовой стрелки
+     * @param int $next номер первого пересечения: он и все больше него свободны
      */
-    public function __construct(private array $rotation)
+    public function __construct(private array $rotation, private int $next)
     {
-        $this->next = max([0, ...array_keys($rotation)]) + 1;
-
         foreach ($rotation as $vertex => $around) {
             foreach ($around as $neighbour) {
                 if ($vertex < $neighbour) {

@@ -11,6 +11,7 @@ use EugeneErg\Graphs\Exceptions\InvalidVertexValueException;
 use EugeneErg\Graphs\Exceptions\NotPlanarGraphException;
 use EugeneErg\Graphs\ValueObjects\Constraint\OuterFace;
 use EugeneErg\Graphs\ValueObjects\Embedding;
+use EugeneErg\Graphs\ValueObjects\Harness\Crossed;
 use EugeneErg\Graphs\ValueObjects\Orthogonal\OrthogonalDrawing;
 use EugeneErg\Graphs\ValueObjects\Point2D;
 use Exception;
@@ -52,9 +53,65 @@ final readonly class OrthogonalLayoutService
      */
     public function connectionsToDrawing(array $connections, SliceAggregate $slice, ?OuterFace $outerFace = null): OrthogonalDrawing
     {
+        return $this->draw($connections, $this->planar->connectionsToEmbeddings($connections, $slice, $outerFace));
+    }
+
+    /**
+     * Граф, который без пересечений не ложится: на месте пересечения —
+     * невидимая вершина с четырьмя рёбрами, и линии проходят её прямо.
+     *
+     * @param array<int, array<int, true>> $connections
+     * @param list<Crossed> $crossed по одному на связный кусок
+     *
+     * @throws IncompatibleConstraintException
+     */
+    public function crossedToDrawing(array $connections, array $crossed): OrthogonalDrawing
+    {
+        $flat = [];
+
+        foreach ($crossed as $part) {
+            $flat += array_map(static fn (array $around): array => array_fill_keys($around, true), $part->embedding->rotation);
+        }
+
+        $drawing = $this->draw($flat + $connections, array_map(static fn (Crossed $part): Embedding => $part->embedding, $crossed));
+        $edges = [];
+
+        foreach ($crossed as $part) {
+            foreach ($part->chains as $edge => $chain) {
+                $points = [];
+
+                for ($index = 1; $index < count($chain); $index++) {
+                    [$a, $b] = [$chain[$index - 1], $chain[$index]];
+                    $piece = $drawing->edges[min($a, $b).'-'.max($a, $b)];
+                    // Пересечение — не точка линии: линия идёт сквозь него прямо.
+                    $points = [...array_slice($points, 0, $index === 1 ? 0 : -1), ...array_slice($a < $b ? $piece : array_reverse($piece), $index === 1 ? 0 : 1)];
+                }
+
+                $edges[$edge] = $points;
+            }
+        }
+
+        ksort($edges);
+
+        return new OrthogonalDrawing(
+            array_intersect_key($drawing->vertexes, $connections),
+            $edges,
+            $drawing->bends,
+            array_intersect_key($drawing->boxes, $connections),
+        );
+    }
+
+    /**
+     * @param array<int, array<int, true>> $connections
+     * @param list<Embedding> $parts
+     *
+     * @throws IncompatibleConstraintException
+     */
+    private function draw(array $connections, array $parts): OrthogonalDrawing
+    {
         $embeddings = [];
 
-        foreach ($this->planar->connectionsToEmbeddings($connections, $slice, $outerFace) as $embedding) {
+        foreach ($parts as $embedding) {
             $embeddings += array_fill_keys(array_keys($embedding->rotation), $embedding);
         }
 
