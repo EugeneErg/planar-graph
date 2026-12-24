@@ -44,6 +44,7 @@ use EugeneErg\Graphs\Services\SheetPathService;
 use EugeneErg\Graphs\Services\MinCostFlowService;
 use EugeneErg\Graphs\Services\MinimizerService;
 use EugeneErg\Graphs\Services\MotionService;
+use EugeneErg\Graphs\Services\ObstructionService;
 use EugeneErg\Graphs\Services\OrthogonalCompactionService;
 use EugeneErg\Graphs\Services\OrthogonalLayoutService;
 use EugeneErg\Graphs\Services\OrthogonalShapeService;
@@ -109,6 +110,14 @@ final class PlanarServiceFactory
     public function layers(): LayerService
     {
         return new LayerService($this->create());
+    }
+
+    /**
+     * Почему граф не плоский: K5 или K3,3 внутри него.
+     */
+    public function obstruction(): ObstructionService
+    {
+        return new ObstructionService($this->create());
     }
 
     /**
