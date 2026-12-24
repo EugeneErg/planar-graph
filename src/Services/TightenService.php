@@ -58,14 +58,17 @@ final readonly class TightenService
     {
     }
 
-    public function tighten(OrthogonalDrawing $drawing): OrthogonalDrawing
+    /**
+     * @param list<list<int>> $rows блоки, чьи середины по высоте не расходятся
+     */
+    public function tighten(OrthogonalDrawing $drawing, array $rows = []): OrthogonalDrawing
     {
         [$boxes, $edges] = $this->fromDrawing($drawing);
         $length = $this->measure($edges);
 
         for ($round = 0; $round < self::ROUNDS; $round++) {
             foreach ([0, 1] as $axis) {
-                [$boxes, $edges] = $this->tightenAxis($boxes, $edges, $axis);
+                [$boxes, $edges] = $this->tightenAxis($boxes, $edges, $axis, $axis === 1 ? $rows : []);
             }
 
             $before = $length;
@@ -164,10 +167,11 @@ final readonly class TightenService
     /**
      * @param array<int, array{array{int, int}, array{int, int}}> $boxes
      * @param array<string, non-empty-list<array{int, int}>> $edges
+     * @param list<list<int>> $tied блоки, которые по этой оси едут только вместе
      *
      * @return array{array<int, array{array{int, int}, array{int, int}}>, array<string, non-empty-list<array{int, int}>>}
      */
-    private function tightenAxis(array $boxes, array $edges, int $axis): array
+    private function tightenAxis(array $boxes, array $edges, int $axis, array $tied): array
     {
         // Предмет: [начало и конец по этой оси, начало и конец поперёк, блоки, с которых сходит].
         $items = $nodes = $holders = $arcs = $supply = [];
@@ -175,6 +179,13 @@ final readonly class TightenService
         foreach ($boxes as $vertex => [$low, $high]) {
             $nodes[$vertex] = count($items);
             $items[] = [$low[$axis], $high[$axis], $low[1 - $axis], $high[1 - $axis]];
+        }
+
+        foreach ($tied as $row) {
+            for ($index = 1; $index < count($row); $index++) {
+                [$a, $b] = [$nodes[$row[$index - 1]], $nodes[$row[$index]]];
+                array_push($arcs, [$a, $b, 0], [$b, $a, 0]);
+            }
         }
 
         $blocks = count($items);

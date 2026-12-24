@@ -21,6 +21,9 @@ use EugeneErg\Graphs\Services\EmbeddingService;
 use EugeneErg\Graphs\Services\EvenRelaxation;
 use EugeneErg\Graphs\Services\EyeFigureService;
 use EugeneErg\Graphs\Services\FieldOrderService;
+use EugeneErg\Graphs\Services\FlowDiagramService;
+use EugeneErg\Graphs\Services\FlowOrderService;
+use EugeneErg\Graphs\Services\FlowRowService;
 use EugeneErg\Graphs\Services\FrameService;
 use EugeneErg\Graphs\Services\FreeRoutingService;
 use EugeneErg\Graphs\Services\GeometryService;
@@ -203,6 +206,16 @@ final class PlanarServiceFactory
             new SheetPathService(),
             new TightenService(new MinCostFlowService()),
         );
+    }
+
+    /**
+     * Блоки с размерами, строками по стрелкам.
+     */
+    public function flowDiagram(): FlowDiagramService
+    {
+        $flow = new MinCostFlowService();
+
+        return new FlowDiagramService(new FlowOrderService($flow), new FlowRowService(), new TightenService($flow));
     }
 
     /**

@@ -209,6 +209,18 @@ $drawing = $diagram->connectionsToDrawing(
 $drawing = $diagram->patch($drawing, $connections, [1 => new Point2D(40, 9)], $sizes);
 ```
 
+Если у связей есть направление и схему читают по нему, — строки сверху вниз
+(ось y вниз):
+
+```php
+$drawing = $factory->flowDiagram()->connectionsToDrawing(
+    $connections,
+    [[0, 1], [1, 2]], // стрелки: откуда, куда; связь без стрелки ляжет, куда удобнее
+    $sizes,
+);
+// Правится так же: $factory->blockDiagram()->patch($drawing, …)
+```
+
 ### Рисунок жгутом
 
 Когда рёбра — провода, их удобно вести вместе, как проводку: общими
