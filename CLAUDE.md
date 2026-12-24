@@ -63,6 +63,7 @@ php-cs-fixer. Внешних зависимостей в рантайме нет
 | сборка сервисов | `PlanarServiceFactory` |
 | выбор варианта укладки | `SliceAggregate`, `SliceInterface` и его реализации |
 | непланарный граф по плоским слоям: ребро, которому не нашлось грани, уходит на следующий слой | `LayerService`, `NotPlanarGraphException::$edge`, `PlanarService::assertPlanar` |
+| что мешает графу быть плоским: K5 или K3,3 внутри | `ObstructionService`, `Obstruction` |
 | рисунок по слоям, как плата: первый слой ортогонально, остальные — дорожками между общими площадками; способ — опция (`LayerRouting`): «точно» — эскиз по укладке слоя и размеры по эскизу, «коротко» — кратчайшие дорожки, лишние слои | `LayeredLayoutService`, `RoutingGrid`, `TopologicalRoutingService` + `RoutingSketch` + `LooseEmbedding`, `FreeRoutingService` (перекладка по местам), `SketchPathService` (путь по эскизу), `SketchGeometryService`, `TraceStraighteningService`, `PadSizeService` (размеры площадок), `LayeredPatchService` + `SheetPathService` + `LayeredSheet` (правка готовой платы), `ShortestRoutingService`, `LayeredSvgService` |
 | условия пользователя: внешнее поле; невыполнимое — исключение с причиной | `Constraint\OuterFace`, `IncompatibleConstraintException`, `PlanarService::getOuterFaceKey` |
 | выворачивание через поле: рисунок обтягивает шар и сходит с него с этим полем снаружи, без пересечений | `BallInsideOutService` (весь путь), `EyeFigureService` + `EyeFigure` (свёртка: фигура и глаз), `BallMorphService` (переход на шаре), `BallCameraService`, `BallSvgService`, `BallInsideOutAnimationService`, `BallFilm`, `BallFrame` |
@@ -507,6 +508,10 @@ php-cs-fixer. Внешних зависимостей в рантайме нет
   тем, что его взяли раньше других. На 600 случайных непланарных графах
   причина всегда находилась, первый слой всегда выходил максимальным,
   а K9…K12 легли на три слоя — меньше нельзя.
+- **Помеха ищется проверкой планарности, а не разбором неудачи** (`ObstructionService`):
+  ребро из `NotPlanarGraphException` — то, на котором поиск встал, а не часть помехи. Зато
+  набор рёбер, плоский без любого из них, — сразу подразбиение K5 или K3,3 (Куратовский),
+  и проверок нужно по числу рёбер ответа: каждое находится делением пополам.
 - **Верхние слои прокладываются в два этапа: топология, потом
   геометрия** (`LayerRouting::Exact`). Площадки стоят там, где их
   поставил первый слой; плоский рисунок слоя при заданных точках есть
