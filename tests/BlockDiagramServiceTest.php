@@ -120,8 +120,16 @@ final class BlockDiagramServiceTest extends AbstractTestCase
         self::assertSame($least, self::assertValid($drawing, $connections, $sizes));
 
         foreach ($drawing->boxes as $vertex => [$low, $high]) {
-            self::assertEqualsWithDelta($sizes[$vertex]->width, $high->x - $low->x, 0.02);
-            self::assertEqualsWithDelta($sizes[$vertex]->height, $high->y - $low->y, 0.02);
+            self::assertEqualsWithDelta($sizes[$vertex]->width, $high->x - $low->x, 1e-6);
+            self::assertEqualsWithDelta($sizes[$vertex]->height, $high->y - $low->y, 1e-6);
+        }
+
+        foreach ($drawing->edges as $edge => $points) {
+            foreach (array_map(intval(...), explode('-', $edge)) as $end => $vertex) {
+                [$low, $high] = $drawing->boxes[$vertex];
+                $point = $points[$end === 0 ? 0 : count($points) - 1];
+                self::assertEqualsWithDelta(0, min(abs($point->x - $low->x), abs($point->x - $high->x), abs($point->y - $low->y), abs($point->y - $high->y)), 1e-6);
+            }
         }
     }
 

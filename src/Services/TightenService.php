@@ -101,7 +101,45 @@ final readonly class TightenService
             $edges[$key] = $this->clean($line);
         }
 
-        return [array_map(static fn (array $box): array => [$point($box[0]), $point($box[1])], $drawing->boxes), $edges];
+        $boxes = [];
+
+        foreach ($drawing->boxes as $vertex => [$low, $high]) {
+            // Округляется размер, а не дальний край: иначе он зависел бы от места.
+            $corner = $point($low);
+            $size = $point(new Point2D(round($high->x - $low->x, 6), round($high->y - $low->y, 6)));
+            $boxes[$vertex] = [$corner, [$corner[0] + $size[0], $corner[1] + $size[1]]];
+        }
+
+        foreach ($edges as $key => $points) {
+            [$from, $to] = array_map(intval(...), explode('-', $key));
+            $points = $this->attach($points, $boxes[$from]);
+            $edges[$key] = array_reverse($this->attach(array_reverse($points), $boxes[$to]));
+        }
+
+        return [$boxes, $edges];
+    }
+
+    /**
+     * Первая точка линии — ровно на краю своего блока.
+     *
+     * @param non-empty-list<array{int, int}> $points
+     * @param array{array{int, int}, array{int, int}} $box
+     *
+     * @return non-empty-list<array{int, int}>
+     */
+    private function attach(array $points, array $box): array
+    {
+        if (count($points) < 2) {
+            return $points;
+        }
+
+        [$x, $y] = $points[0];
+        [$nextX, $nextY] = $points[1];
+        $points[0] = $y === $nextY
+            ? [$box[$nextX > $x ? 1 : 0][0], $y]
+            : [$x, $box[$nextY > $y ? 1 : 0][1]];
+
+        return $points;
     }
 
     /**
