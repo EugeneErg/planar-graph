@@ -174,6 +174,7 @@ final readonly class FlowDiagramService
         return $this->tighten->tighten(
             new OrthogonalDrawing([], $edges, 0, $boxes),
             array_values(array_map(static fn (array $row): array => array_values(array_filter($row, static fn (int $node): bool => isset($sizes[$node]))), $rows)),
+            $sizes,
         );
     }
 

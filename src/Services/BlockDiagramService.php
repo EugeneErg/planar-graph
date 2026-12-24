@@ -87,7 +87,7 @@ final readonly class BlockDiagramService
             $this->shrink($sheet, $vertex, $size, $edges);
         }
 
-        return $this->tighten->tighten($this->toDrawing($sheet));
+        return $this->tighten->tighten($this->toDrawing($sheet), [], $sizes);
     }
 
     /**

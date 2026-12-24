@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EugeneErg\Graphs\Services;
 
 use EugeneErg\Graphs\ValueObjects\Orthogonal\OrthogonalDrawing;
+use EugeneErg\Graphs\ValueObjects\Orthogonal\PadSize;
 use EugeneErg\Graphs\ValueObjects\Point2D;
 
 /**
@@ -60,15 +61,17 @@ final readonly class TightenService
 
     /**
      * @param list<list<int>> $rows блоки, чьи середины по высоте не расходятся
+     * @param array<int, PadSize> $sizes у кого срезаны углы, оттуда линии тянет к середине стороны
      */
-    public function tighten(OrthogonalDrawing $drawing, array $rows = []): OrthogonalDrawing
+    public function tighten(OrthogonalDrawing $drawing, array $rows = [], array $sizes = []): OrthogonalDrawing
     {
         [$boxes, $edges] = $this->fromDrawing($drawing);
         $length = $this->measure($edges);
+        $tapers = array_map(static fn (PadSize $size): float => $size->taper, $sizes);
 
         for ($round = 0; $round < self::ROUNDS; $round++) {
             foreach ([0, 1] as $axis) {
-                [$boxes, $edges] = $this->tightenAxis($boxes, $edges, $axis, $axis === 1 ? $rows : []);
+                [$boxes, $edges] = $this->tightenAxis($boxes, $edges, $axis, $axis === 1 ? $rows : [], $tapers);
             }
 
             $before = $length;
@@ -168,15 +171,17 @@ final readonly class TightenService
      * @param array<int, array{array{int, int}, array{int, int}}> $boxes
      * @param array<string, non-empty-list<array{int, int}>> $edges
      * @param list<list<int>> $tied блоки, которые по этой оси едут только вместе
+     * @param array<int, float> $tapers
      *
      * @return array{array<int, array{array{int, int}, array{int, int}}>, array<string, non-empty-list<array{int, int}>>}
      */
-    private function tightenAxis(array $boxes, array $edges, int $axis, array $tied): array
+    private function tightenAxis(array $boxes, array $edges, int $axis, array $tied, array $tapers): array
     {
         // Предмет: [начало и конец по этой оси, начало и конец поперёк, блоки, с которых сходит].
-        $items = $nodes = $holders = $arcs = $supply = [];
+        $items = $nodes = $holders = $arcs = $supply = $rounds = [];
 
         foreach ($boxes as $vertex => [$low, $high]) {
+            $rounds[count($items)] = max((int) (self::ROUND * self::UNITS), (int) round(($tapers[$vertex] ?? 0) * ($high[$axis] - $low[$axis])));
             $nodes[$vertex] = count($items);
             $items[] = [$low[$axis], $high[$axis], $low[1 - $axis], $high[1 - $axis]];
         }
@@ -218,7 +223,7 @@ final readonly class TightenService
 
                         // И тянет её подальше от угла, если это ничего не ломает.
                         foreach ([[$block, $item, $low], [$item, $block, $high]] as [$a, $b, $distance]) {
-                            $spare = $distance - (int) (self::ROUND * self::UNITS);
+                            $spare = $distance - $rounds[$block];
 
                             if ($spare < 0) {
                                 // Уже ближе: штраф — уклон, который кончается у запаса.
