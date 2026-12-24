@@ -6,6 +6,7 @@ namespace Tests;
 
 use EugeneErg\Graphs\Aggregates\SliceAggregate;
 use EugeneErg\Graphs\ValueObjects\Constraint\OuterFace;
+use EugeneErg\Graphs\ValueObjects\Harness\Crossed;
 use EugeneErg\Graphs\ValueObjects\Point2D;
 use EugeneErg\Graphs\ValueObjects\ZeroSlice;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -62,6 +63,33 @@ final class CompactLayoutServiceTest extends AbstractTestCase
         $side = static fn (Point2D $a, Point2D $b, Point2D $c): int => ($b->x - $a->x) * ($c->y - $a->y) <=> ($b->y - $a->y) * ($c->x - $a->x);
         $sides = [$side($places[0], $places[1], $places[3]), $side($places[1], $places[2], $places[3]), $side($places[2], $places[0], $places[3])];
         self::assertCount(1, array_unique($sides));
+    }
+
+    /**
+     * Лишнее ребро не чертится через весь рисунок: место под него есть в укладке.
+     */
+    public function testExtraEdgesCrossRarely(): void
+    {
+        $total = 0;
+
+        for ($seed = 1; $seed <= 12; $seed++) {
+            [, $connections] = (new RandomGraphs($seed))->nonPlanar();
+            $places = self::factory()->compact()->connectionsToCoordinates($connections, new SliceAggregate(new ZeroSlice()), isCrossed: true);
+            self::assertEqualsCanonicalizing(array_keys($connections), array_keys($places));
+            $total += self::countCrossings($connections, $places) - array_sum(array_map(
+                static fn (Crossed $part): int => $part->crossings(),
+                self::factory()->crossing()->cross($connections, new SliceAggregate(new ZeroSlice())),
+            ));
+        }
+
+        // Ломаная выпрямилась не всегда ровно, но в среднем лишних меньше одного на граф.
+        self::assertLessThan(12, $total);
+    }
+
+    public function testPlanarGraphIsTheSameWithCrossingsAllowed(): void
+    {
+        $graph = $this->connect([[0, 1], [1, 2], [2, 0], [2, 3], [3, 4], [5, 6]]);
+        self::assertEquals($this->place($graph), self::factory()->compact()->connectionsToCoordinates($graph, new SliceAggregate(new ZeroSlice()), isCrossed: true));
     }
 
     public function testEmptyGraph(): void

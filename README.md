@@ -68,6 +68,8 @@ $places = $factory->compact()->connectionsToCoordinates($connections, new SliceA
 
 Самый узкий просвет в ответе — единица. Несвязные куски ложатся строками.
 
+Непланарному графу — `isCrossed: true`: рёбра пересекутся, но редко.
+
 ### Слои для непланарного графа
 
 ```php
