@@ -10,7 +10,7 @@ use EugeneErg\Graphs\Exceptions\InvalidConnectionException;
 use EugeneErg\Graphs\Exceptions\InvalidVertexValueException;
 use EugeneErg\Graphs\Exceptions\NotPlanarGraphException;
 use EugeneErg\Graphs\ValueObjects\Constraint\OuterFace;
-use EugeneErg\Graphs\ValueObjects\Embedding;
+use EugeneErg\Graphs\ValueObjects\Harness\Crossed;
 use EugeneErg\Graphs\ValueObjects\Point2D;
 use Exception;
 
@@ -20,14 +20,25 @@ use Exception;
  * `PlanarService` ставит внешнее поле на окружность. Когда почти весь граф и есть
  * это поле — у дерева, цепочки, схемы с хвостами, — окружность растягивает рёбра
  * через весь рисунок, а середина пустует. Здесь край любой, а рёбра короткие.
+ *
+ * Непланарному графу пересечения закладываются в укладку невидимыми вершинами
+ * (`CrossingService`). Если лишние рёбра чертить поверх готового рисунка, каждое
+ * может пройти через всё: места выбирались без него.
  */
 final readonly class CompactLayoutService
 {
     /** Между несвязными кусками — столько просветов. */
     private const float GAP = 1.5;
 
+    /**
+     * Во сколько раз дороже длина ребра, у которого есть пересечения. Укладка ведёт его
+     * через них ломаной, а чертится оно прямым: чем ломаная короче, тем меньше разницы.
+     */
+    private const float STRAIGHTNESS = 16.0;
+
     public function __construct(
         private PlanarService $planar,
+        private CrossingService $crossing,
         private FramedPlaceService $place,
         private ClearanceService $clearance,
     ) {
@@ -35,8 +46,10 @@ final readonly class CompactLayoutService
 
     /**
      * @param array<int, array<int, true>> $connections
+     * @param bool $isCrossed рёбрам можно пересекаться, и граф может быть непланарным. Плоский граф
+     *     от этого не меняется. С заданным внешним полем граф всё равно должен быть плоским
      *
-     * @return array<int, Point2D> самый узкий просвет в каждом куске — единица
+     * @return array<int, Point2D> самый узкий просвет в каждом куске — единица; рёбра с пересечениями в счёт не идут
      *
      * @throws InvalidConnectionException
      * @throws InvalidVertexValueException
@@ -44,11 +57,13 @@ final readonly class CompactLayoutService
      * @throws IncompatibleConstraintException
      * @throws Exception
      */
-    public function connectionsToCoordinates(array $connections, SliceAggregate $sliceAggregate, ?OuterFace $outerFace = null): array
+    public function connectionsToCoordinates(array $connections, SliceAggregate $sliceAggregate, ?OuterFace $outerFace = null, bool $isCrossed = false): array
     {
         $parts = array_map(
             $this->getPart(...),
-            $this->planar->connectionsToEmbeddings($connections, $sliceAggregate, $outerFace),
+            $isCrossed && $outerFace === null
+                ? $this->crossing->cross($connections, $sliceAggregate)
+                : array_map(Crossed::planar(...), $this->planar->connectionsToEmbeddings($connections, $sliceAggregate, $outerFace)),
         );
 
         // Вершина без рёбер — сама себе кусок.
@@ -65,19 +80,23 @@ final readonly class CompactLayoutService
     /**
      * @return array<int, Point2D>
      */
-    private function getPart(Embedding $embedding): array
+    private function getPart(Crossed $crossed): array
     {
-        $lines = [];
+        $lines = $pieces = [];
 
-        foreach ($embedding->rotation as $vertex => $others) {
-            foreach ($others as $other) {
-                if ($vertex < $other) {
-                    $lines[] = [$vertex, $other];
-                }
+        foreach ($crossed->chains as $chain) {
+            $last = count($chain) - 1;
+
+            if ($last === 1) {
+                $lines[] = [$chain[0], $chain[1]];
+            }
+
+            for ($index = 1; $index <= $last; $index++) {
+                $pieces[] = [$chain[$index - 1], $chain[$index], $last === 1 ? 1.0 : self::STRAIGHTNESS];
             }
         }
 
-        $places = $this->place->place($embedding, array_map(static fn (array $line): array => [...$line, 1.0], $lines));
+        $places = array_intersect_key($this->place->place($crossed->embedding, $pieces), $crossed->vertexes());
         $unit = $this->clearance->getScore($places, $lines)[0];
 
         return array_map(static fn (Point2D $point): Point2D => new Point2D($point->x / $unit, $point->y / $unit), $places);

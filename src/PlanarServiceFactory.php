@@ -263,7 +263,7 @@ final class PlanarServiceFactory
      */
     public function compact(float $tolerance = 0.001): CompactLayoutService
     {
-        return new CompactLayoutService($this->create(), $this->framedPlace($tolerance), $this->clearance());
+        return new CompactLayoutService($this->create(), $this->crossing(), $this->framedPlace($tolerance), $this->clearance());
     }
 
     private function framedPlace(float $tolerance): FramedPlaceService
