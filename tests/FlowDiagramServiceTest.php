@@ -73,6 +73,23 @@ final class FlowDiagramServiceTest extends AbstractTestCase
     }
 
     /**
+     * К ромбу одна линия подходит у вершины, а две — рядом с ней, а не у угла.
+     */
+    public function testLinesMeetTaperedBlockInTheMiddle(): void
+    {
+        $arrows = [[0, 1], [1, 2], [1, 3]];
+        $sizes = [new PadSize(8, 3), new PadSize(12, 5, 0.5), new PadSize(8, 3), new PadSize(8, 3)];
+        $drawing = self::factory()->flowDiagram()->connectionsToDrawing(self::edgesToConnections($arrows), $arrows, $sizes);
+        $middle = $drawing->vertexes[1]->x;
+        $entry = $drawing->edges['0-1'];
+        self::assertEqualsWithDelta($middle, $entry[count($entry) - 1]->x, 0.02);
+
+        foreach (['1-2', '1-3'] as $edge) {
+            self::assertEqualsWithDelta($middle, $drawing->edges[$edge][0]->x, 1.02);
+        }
+    }
+
+    /**
      * Заявка, проверка, оплата или уточнение и снова заявка: у проверки стрелок
      * наружу больше, но начали схему с заявки, а наверх и так идёт одна стрелка.
      */
