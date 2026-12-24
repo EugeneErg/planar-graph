@@ -8,8 +8,10 @@ namespace EugeneErg\Graphs\Services;
  * На какой строке стоит каждый блок схемы, которую читают по стрелкам.
  *
  * Сначала — очередь: блок встаёт в неё, когда перед ним встали все, от кого к
- * нему идут стрелки. Если таких нет, стрелки идут по кругу, и вперёд берётся
- * тот, от кого идёт больше, чем к нему: стрелок наверх так остаётся меньше.
+ * нему идут стрелки. Если таких нет, стрелки идут по кругу, и пробуются оба
+ * способа: вперёд — тот, кого назвали раньше, или тот, от кого идёт больше, чем
+ * к нему. Берётся очередь, где стрелок наверх меньше, а при равных — первая:
+ * схему начинают писать с начала.
  * Связь без стрелки направлена по очереди. Поэтому круга уже нет, и строки
  * считаются точно: общая длина связей в строках наименьшая.
  */
@@ -74,6 +76,39 @@ final readonly class FlowOrderService
             static fn (int $from): array => array_filter($directed[$from] ?? [], static fn (int $to): bool => ! isset($directed[$to][$from]), ARRAY_FILTER_USE_KEY),
             array_combine(array_keys($connections), array_keys($connections)),
         );
+        $named = $this->getQueueBy($connections, $directed, false);
+        $giving = $this->getQueueBy($connections, $directed, true);
+
+        return $this->countUpward($giving, $directed) < $this->countUpward($named, $directed) ? $giving : $named;
+    }
+
+    /**
+     * @param list<int> $queue
+     * @param array<int, array<int, true>> $directed
+     */
+    private function countUpward(array $queue, array $directed): int
+    {
+        $turn = array_flip($queue);
+        $count = 0;
+
+        foreach ($directed as $from => $targets) {
+            foreach (array_keys($targets) as $to) {
+                $count += (int) ($turn[$to] < $turn[$from]);
+            }
+        }
+
+        return $count;
+    }
+
+    /**
+     * @param array<int, array<int, true>> $connections
+     * @param array<int, array<int, true>> $directed
+     * @param bool $isGiving из стоящих по кругу вперёд тот, у кого стрелок наружу больше
+     *
+     * @return list<int>
+     */
+    private function getQueueBy(array $connections, array $directed, bool $isGiving): array
+    {
         $waiting = array_fill_keys(array_keys($connections), 0);
 
         foreach ($directed as $targets) {
@@ -89,9 +124,9 @@ final readonly class FlowOrderService
             $next = array_key_first($waiting);
 
             foreach ($waiting as $vertex => $count) {
-                // Готовые, из них — раньше встреченные; без готовых — у кого стрелок наружу больше.
+                // Готовые, из них — раньше встреченные; потом те, что стоят по кругу.
                 $left = count(array_intersect_key($directed[$vertex], $waiting));
-                $rate = $count === 0 ? [0, $met[$vertex] ?? PHP_INT_MAX, $vertex] : [1, $count - $left, $met[$vertex] ?? PHP_INT_MAX, $vertex];
+                $rate = $count === 0 ? [0, $met[$vertex] ?? PHP_INT_MAX, $vertex] : [1, $isGiving ? $count - $left : 0, $met[$vertex] ?? PHP_INT_MAX, $vertex];
 
                 if ($best === null || $rate < $best) {
                     [$best, $next] = [$rate, $vertex];
